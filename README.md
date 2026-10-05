@@ -2,6 +2,8 @@
 
 The maintained application lives in [`web/`](web/). It is a self-contained React PWA with its own recipe catalog and image assets.
 
+Recipe data can be managed with the separate local-only app in [`admin/`](admin/). It writes to the public app's catalog and assets without adding an admin surface to the deployed site.
+
 ## Run the current app
 
 ```shell
@@ -9,6 +11,17 @@ cd web
 pnpm install
 pnpm dev
 ```
+
+## Manage recipes locally
+
+```shell
+cd admin
+pnpm install
+cd ..
+pnpm admin
+```
+
+Open `http://127.0.0.1:5174`. Recipe edits update `web/data/meals.json` and image uploads are saved under `web/public/assets/`.
 
 ## Verify it
 

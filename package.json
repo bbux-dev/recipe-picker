@@ -7,6 +7,8 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "admin": "pnpm --dir admin dev",
+    "check:admin": "pnpm --dir admin check",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
