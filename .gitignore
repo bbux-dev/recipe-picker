@@ -103,3 +103,6 @@ docs/datacraft.supplier.rst
 # SST
 /.sst/
 /node_modules/
+
+# Local household database, uploaded media, and seed/export output
+/data/
