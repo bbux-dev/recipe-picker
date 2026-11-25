@@ -1,5 +1,5 @@
 // Bump CACHE_NAME for releases that change sw.js behavior or need to drop old cached files.
-const CACHE_NAME = "recipe-picker-v3";
+const CACHE_NAME = "recipe-picker-v4";
 const APP_SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -23,12 +23,19 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Household data and private uploads always come from the network. A cached copy could be
+  // mistaken for the current household or a confirmed save. The app keeps its own offline snapshot.
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) return;
+
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+          // Never keep a sign-in failure or error page as the app shell.
+          if (response.ok) {
+            const copy = response.clone();
+            void caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+          }
           return response;
         })
         .catch(() => caches.match("/")),

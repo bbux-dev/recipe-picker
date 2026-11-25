@@ -1,4 +1,4 @@
-import type { Meal } from "@/types/meal";
+import type { Recipe as Meal } from "@shared/types.ts";
 
 export type SelectionOptions = {
   count?: number;
@@ -27,14 +27,14 @@ export function selectMeals(
   let dislikedCount = 0;
 
   for (const meal of shuffle(catalog, random)) {
-    const repeatsCuisine = meal.ethnicity !== "American" && cuisines.has(meal.ethnicity);
+    const repeatsCuisine = meal.cuisine !== "American" && cuisines.has(meal.cuisine);
     const exceedsHardLimit = meal.difficulty === "hard" && hardCount >= maxHard;
     const exceedsDislikedLimit = meal.dislikedBy.length > 0 && dislikedCount >= 1;
 
     if (repeatsCuisine || exceedsHardLimit || exceedsDislikedLimit) continue;
 
     selected.push(meal);
-    cuisines.add(meal.ethnicity);
+    cuisines.add(meal.cuisine);
     if (meal.difficulty === "hard") hardCount += 1;
     if (meal.dislikedBy.length > 0) dislikedCount += 1;
     if (selected.length === count) break;

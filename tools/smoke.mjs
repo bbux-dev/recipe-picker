@@ -1,6 +1,12 @@
-// Browser smoke test for a running Recipe Picker (vite preview or a deployed stage).
+// Browser smoke test for a running Recipe Picker with its household API reachable at the same origin.
 // Usage: node tools/smoke.mjs <url>   (CHROME_PATH overrides the browser binary;
 //        CSP_NEGATIVE_CONTROL=1 injects an inline <style> to prove violations are detected)
+//
+// Locally: seed a throwaway household, then run the API and the built app against it:
+//   DATA_DIR=$(mktemp -d); pnpm seed "$DATA_DIR/store.json"; DATA_DIR="$DATA_DIR" pnpm api
+//   pnpm --dir web build && pnpm --dir web preview
+// The cooking-record steps write to that household, so they run only against localhost
+// unless SMOKE_WRITE=1. Never point them at a household whose history matters.
 import { chromium } from "playwright-core";
 const url = process.argv[2];
 if (!url) throw new Error("Usage: node tools/smoke.mjs <url>");
@@ -45,8 +51,42 @@ await page.getByRole("button", { name: "Close all meals" }).click();
 await dialog.waitFor({ state: "detached" });
 ok((await names()).join() === second.join(), "closing the dialog keeps the plan");
 
-await page.reload({ waitUntil: "networkidle" });
-ok((await names()).join() === second.join(), "plan persists across reload (localStorage)");
+const canWrite = process.env.SMOKE_WRITE === "1" || ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
+if (canWrite) {
+  const historyCount = async () => {
+    await page.getByRole("button", { name: "Open menu" }).click();
+    const text = await page.getByRole("menuitem", { name: /Cooking history/ }).textContent();
+    await page.keyboard.press("Escape");
+    return Number(text.match(/\d+/)?.[0]);
+  };
+  const before = await historyCount();
+  const cookedName = second[1];
+  await page.getByRole("button", { name: `Cooked this: ${cookedName}` }).click();
+  const cookedDialog = page.getByRole("dialog", { name: "Cooked this" });
+  await cookedDialog.getByRole("button", { name: "Save to history" }).click();
+  await cookedDialog.waitFor({ state: "detached" });
+  await page.getByText("Saved", { exact: true }).waitFor();
+  const cookedCard = page.locator("article", { has: page.getByRole("heading", { name: cookedName, exact: true }) });
+  ok(await cookedCard.getByText("Cooked today").isVisible(), `recorded ${cookedName} as cooked today`);
+  ok((await names()).join() === second.join(), "recording a meal keeps the suggestions in place");
+
+  await page.reload({ waitUntil: "networkidle" });
+  ok((await historyCount()) === before + 1, "cooking record survives a reload (saved to the household)");
+
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("menuitem", { name: /Cooking history/ }).click();
+  const history = page.getByRole("dialog", { name: "Cooking history" });
+  await history.getByRole("button", { name: new RegExp(`^Remove ${cookedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) }).first().click();
+  await history.getByText(/^Removed /).waitFor();
+  await history.getByRole("button", { name: "Close cooking history" }).click();
+  await history.waitFor({ state: "detached" });
+  ok((await historyCount()) === before, "removing the record restores the earlier history");
+} else {
+  console.log("SKIP cooking-record steps (not localhost; set SMOKE_WRITE=1 to run them)");
+  await page.reload({ waitUntil: "networkidle" });
+}
+ok((await page.getByRole("checkbox", { checked: true }).count()) === 0, "an explicit reload starts a fresh plan without locks");
+ok((await names()).length === 4, "4 meal cards after reload");
 
 const sw = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return r.active?.scriptURL; });
 ok(Boolean(sw), `service worker active (${sw})`);
@@ -58,6 +98,18 @@ await ctx.setOffline(true);
 await page.reload({ waitUntil: "load" }).catch((e) => errors.push("offline reload: " + e.message));
 await page.waitForTimeout(500);
 ok((await names()).length === 4, "renders offline after reload");
+ok(await page.getByText(/Offline — showing meals as of/).isVisible(), "offline notice shown");
+ok(await page.getByRole("button", { name: /^Cooked this:/ }).first().isDisabled(), "recording is disabled offline");
+const cachedApi = await page.evaluate(async () => {
+  const hits = [];
+  for (const key of await caches.keys()) {
+    for (const request of await (await caches.open(key)).keys()) {
+      if (/\/(api|media)\//.test(new URL(request.url).pathname)) hits.push(request.url);
+    }
+  }
+  return hits;
+});
+ok(cachedApi.length === 0, `service worker cached no household data${cachedApi.length ? ": " + cachedApi.join(", ") : ""}`);
 await ctx.setOffline(false);
 
 const violations = await page.evaluate(() => window.__cspViolations);

@@ -1,14 +1,20 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { MealPlanner } from "@/components/meal-planner";
-import { meals } from "@/data/meals";
-import { selectMeals } from "@/lib/meal-selection";
+import { App } from "@/components/app";
+import { createDraftStorage, createSnapshotStorage, deviceStorage } from "@/lib/draft-storage";
+import { HouseholdContext } from "@/lib/household-context";
+import { createStoreClient } from "@/lib/store-client";
 import "./globals.css";
 
-const initialPlan = selectMeals(meals);
+const client = createStoreClient({
+  persistence: createDraftStorage(deviceStorage),
+  snapshot: createSnapshotStorage(deviceStorage),
+});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <MealPlanner meals={meals} initialPlan={initialPlan} />
+    <HouseholdContext value={client}>
+      <App />
+    </HouseholdContext>
   </StrictMode>,
 );

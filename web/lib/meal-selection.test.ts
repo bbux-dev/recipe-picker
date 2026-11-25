@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { refreshMealPlan, selectMeals } from "@/lib/meal-selection";
-import type { Difficulty, Meal } from "@/types/meal";
+import type { Difficulty, Recipe as Meal } from "@shared/types.ts";
 
 function meal(
   id: string,
-  ethnicity: string,
+  cuisine: string,
   difficulty: Difficulty = "easy",
   dislikedBy: string[] = [],
 ): Meal {
-  return { id, name: id, ethnicity, difficulty, dislikedBy, image: `/${id}.png` };
+  return { id, name: id, cuisine, difficulty, dislikedBy, image: `/${id}.png` };
 }
 
 const catalog = [
@@ -34,8 +34,8 @@ describe("selectMeals", () => {
     expect(selected.filter(({ dislikedBy }) => dislikedBy.length > 0).length).toBeLessThanOrEqual(1);
 
     const nonAmericanCuisines = selected
-      .filter(({ ethnicity }) => ethnicity !== "American")
-      .map(({ ethnicity }) => ethnicity);
+      .filter(({ cuisine }) => cuisine !== "American")
+      .map(({ cuisine }) => cuisine);
     expect(new Set(nonAmericanCuisines).size).toBe(nonAmericanCuisines.length);
   });
 });

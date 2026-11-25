@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, Sparkles, UtensilsCrossed } from "lucide-react";
+import type { Recipe, Store } from "@shared/types.ts";
 import { AppMenu } from "@/components/app-menu";
+import { CookedDialog } from "@/components/cooked-dialog";
 import { MealCard } from "@/components/meal-card";
 import { Button } from "@/components/ui/button";
+import { useHouseholdToday } from "@/hooks/use-household-today";
 import { useMealPlannerTools } from "@/hooks/use-meal-planner-tools";
-import { refreshMealPlan } from "@/lib/meal-selection";
+import { activeRecipes, addPreparation, describeLastCooked, lastPreparedByRecipe, type PreparationDetails } from "@/lib/history";
+import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
+import { refreshMealPlan, selectMeals } from "@/lib/meal-selection";
 import { version } from "@/package.json";
-import type { Meal } from "@/types/meal";
 
 const STORAGE_KEY = "recipe-picker-plan-v1";
 const STORAGE_TTL_MS = 60 * 60 * 1000;
@@ -18,12 +22,12 @@ type StoredPlan = {
 };
 
 type MealPlannerProps = {
-  meals: Meal[];
-  initialPlan: Meal[];
+  /** The loaded household. Suggestions and locks stay on this device; only cooking records are saved to it. */
+  store: Store;
 };
 
-function readStoredPlan(meals: Meal[]): {
-  plan?: Meal[];
+function readStoredPlan(meals: Recipe[]): {
+  plan?: string[];
   lockedIds: Set<string>;
   cachedAt?: number;
 } {
@@ -45,9 +49,7 @@ function readStoredPlan(meals: Meal[]): {
       return { lockedIds: new Set() };
     }
 
-    const restoredPlan = parsed.mealIds
-      .map((id) => meals.find((meal) => meal.id === id))
-      .filter((meal): meal is Meal => Boolean(meal));
+    const restoredPlan = parsed.mealIds.filter((id) => meals.some((meal) => meal.id === id));
     return {
       plan: restoredPlan.length === 4 ? restoredPlan : undefined,
       lockedIds: new Set(parsed.lockedIds),
@@ -59,21 +61,34 @@ function readStoredPlan(meals: Meal[]): {
   }
 }
 
-export function MealPlanner({ meals, initialPlan }: MealPlannerProps) {
+export function MealPlanner({ store }: MealPlannerProps) {
+  const client = useHouseholdClient();
+  const { offline, save } = useHouseholdState();
+  const meals = useMemo(() => activeRecipes(store), [store]);
+  const today = useHouseholdToday(store.settings.timeZone);
+  const lastPrepared = useMemo(() => lastPreparedByRecipe(store.preparations), [store.preparations]);
+
   const [stored] = useState(() => readStoredPlan(meals));
-  const [plan, setPlan] = useState(stored.plan ?? initialPlan);
+  // The plan holds IDs so a renamed recipe shows its new name and keeps its slot and lock.
+  const [planIds, setPlanIds] = useState(() => stored.plan ?? selectMeals(meals).map((meal) => meal.id));
   const [lockedIds, setLockedIds] = useState<Set<string>>(stored.lockedIds);
   const [cachedAt] = useState(() => stored.cachedAt ?? Date.now());
+  const [cooking, setCooking] = useState<Recipe | null>(null);
   const catalogIds = useMemo(() => new Set(meals.map((meal) => meal.id)), [meals]);
+  const plan = useMemo(
+    () => planIds.map((id) => meals.find((meal) => meal.id === id)).filter((meal): meal is Recipe => Boolean(meal)),
+    [meals, planIds],
+  );
+  const canRecord = !offline && save !== "conflict";
 
   useEffect(() => {
     const stored: StoredPlan = {
-      mealIds: plan.map((meal) => meal.id),
+      mealIds: planIds,
       lockedIds: [...lockedIds],
       cachedAt,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-  }, [cachedAt, lockedIds, plan]);
+  }, [cachedAt, lockedIds, planIds]);
 
   useEffect(() => {
     if ("serviceWorker" in navigator) {
@@ -84,8 +99,18 @@ export function MealPlanner({ meals, initialPlan }: MealPlannerProps) {
   }, []);
 
   const handleRefresh = useCallback(() => {
-    setPlan((current) => refreshMealPlan(meals, current, lockedIds));
-  }, [lockedIds, meals]);
+    setPlanIds(refreshMealPlan(meals, plan, lockedIds).map((meal) => meal.id));
+  }, [lockedIds, meals, plan]);
+
+  // The record's ID and timestamp are fixed when the form is submitted, so a retried save
+  // carries the same record instead of adding another.
+  const handleCookedSubmit = useCallback(
+    (recipe: Recipe, details: PreparationDetails) => {
+      const operation = { id: crypto.randomUUID(), recordedAt: new Date().toISOString() };
+      return client.update((current) => addPreparation(current, recipe, details, operation));
+    },
+    [client],
+  );
 
   const handleLockChange = useCallback((mealId: string, locked: boolean) => {
     setLockedIds((current) => {
@@ -127,7 +152,14 @@ export function MealPlanner({ meals, initialPlan }: MealPlannerProps) {
             <span className="hidden rounded-full border border-[#d7bbb4] bg-white/45 px-4 py-2 text-sm font-semibold text-[#765d68] backdrop-blur sm:block">
               {lockedIds.size} of 4 saved
             </span>
-            <AppMenu meals={meals} />
+            <AppMenu
+              recipes={meals}
+              lastPrepared={lastPrepared}
+              preparationCount={store.preparations.length}
+              today={today}
+              canRecord={canRecord}
+              onCooked={setCooking}
+            />
           </div>
         </header>
 
@@ -163,13 +195,34 @@ export function MealPlanner({ meals, initialPlan }: MealPlannerProps) {
               meal={meal}
               index={index}
               locked={lockedIds.has(meal.id)}
+              lastCooked={describeLastCooked(lastPrepared.get(meal.id), today)}
+              canRecord={canRecord}
               onLockChange={handleLockChange}
+              onCooked={setCooking}
             />
           ))}
         </section>
 
-        <footer className="mt-10 text-center text-xs text-[#765d68]">Recipe Picker v{version}</footer>
+        {plan.length < 4 && (
+          <p className="mt-6 text-center text-sm text-[#765d68]">
+            {plan.length === 0 ? "There are no recipes to suggest yet." : "There are not enough recipes to fill four nights."}
+          </p>
+        )}
+
+        <footer className="mt-10 pb-16 text-center text-xs text-[#765d68]">Recipe Picker v{version}</footer>
       </div>
+
+      {cooking && (
+        <CookedDialog
+          key={cooking.id}
+          title="Cooked this"
+          recipeName={cooking.name}
+          today={today}
+          submitLabel="Save to history"
+          onSubmit={(details) => handleCookedSubmit(cooking, details)}
+          onClose={() => setCooking(null)}
+        />
+      )}
     </main>
   );
 }

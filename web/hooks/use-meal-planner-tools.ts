@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { Meal } from "@/types/meal";
+import type { Recipe as Meal } from "@shared/types.ts";
 
 type ModelTool = {
   name: string;

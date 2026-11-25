@@ -6,11 +6,21 @@ Recipe data can be managed with the separate local-only app in [`admin/`](admin/
 
 ## Run the current app
 
+The app loads its recipes and cooking history from the household API, so run both. From the repository root:
+
 ```shell
-cd web
 pnpm install
-pnpm dev
+pnpm --dir web install
+pnpm seed data/store.json   # once: convert the catalog into a local household (refuses to overwrite)
+pnpm api                    # terminal 1: http://127.0.0.1:8787, login household / changeme
+pnpm --dir web dev          # terminal 2: http://localhost:5173
 ```
+
+The web dev and preview servers proxy `/api` and `/media` to the API and sign in with that local login. Override
+with `HOUSEHOLD_USER`, `HOUSEHOLD_PASSWORD`, `PORT`, `DATA_DIR`, and (for the proxy) `API_URL`. Everything under
+`data/` is ignored by Git: `store.json`, per-revision `backups/`, and uploaded `media/`.
+
+This branch is not deployable to the current static AWS hosting: without the API the app shows a load error.
 
 ## Manage recipes locally
 
@@ -22,6 +32,7 @@ pnpm admin
 ```
 
 Open `http://127.0.0.1:5174`. Recipe edits update `web/data/meals.json` and image uploads are saved under `web/public/assets/`.
+That file is now the seed source only: edits reach a household when it is first seeded, not an existing `data/store.json`.
 
 ## Verify it
 
@@ -30,6 +41,25 @@ cd web
 pnpm lint
 pnpm test
 pnpm build
+```
+
+The household data layers outside `web/` have their own checks, run from the repository root after `pnpm install`:
+
+```shell
+pnpm check:shared   # typecheck + tests for shared/, server/, and tools/
+```
+
+- [`shared/`](shared/) holds the store types, validation, date helpers, API contract, and the catalog-to-store seed conversion.
+- [`server/`](server/) holds the household API (`GET`/`PUT /api/store`, `POST /api/images`, `GET /media/…`) and its local file storage.
+
+`web/` imports from `shared/`, so it must be built from a full checkout.
+
+For a browser check of the built app, including recording a meal, reloading, and going offline:
+
+```shell
+DATA_DIR=$(mktemp -d); pnpm seed "$DATA_DIR/store.json"; DATA_DIR="$DATA_DIR" pnpm api   # terminal 1
+pnpm --dir web build && pnpm --dir web preview                                          # terminal 2
+node tools/smoke.mjs http://localhost:4173/                                              # terminal 3
 ```
 
 ## Hosting

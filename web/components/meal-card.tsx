@@ -1,12 +1,19 @@
-import { Lock, LockOpen, Users } from "lucide-react";
+import { CalendarCheck, ChefHat, Lock, LockOpen, Users, UtensilsCrossed } from "lucide-react";
+import type { Recipe } from "@shared/types.ts";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import type { Meal } from "@/types/meal";
 
 type MealCardProps = {
-  meal: Meal;
+  meal: Recipe;
   index: number;
   locked: boolean;
+  /** When this meal was last actually cooked, such as "Cooked yesterday". */
+  lastCooked: string;
+  /** False while cooking records cannot be saved, for example offline. */
+  canRecord: boolean;
   onLockChange: (mealId: string, locked: boolean) => void;
+  /** Starts recording that this meal was cooked. Separate from keeping it in the plan. */
+  onCooked: (meal: Recipe) => void;
 };
 
 const difficultyLabels = {
@@ -15,17 +22,23 @@ const difficultyLabels = {
   hard: "Weekend energy",
 } as const;
 
-export function MealCard({ meal, index, locked, onLockChange }: MealCardProps) {
+export function MealCard({ meal, index, locked, lastCooked, canRecord, onLockChange, onCooked }: MealCardProps) {
   const lockId = `lock-${meal.id}`;
 
   return (
     <article className="group overflow-hidden rounded-[1.75rem] border border-white/60 bg-white shadow-[0_22px_70px_-35px_rgba(50,23,35,0.55)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_28px_80px_-34px_rgba(50,23,35,0.65)]">
       <div className="relative aspect-[4/3] overflow-hidden bg-[#eaded5]">
-        <img
-          src={meal.image}
-          alt={meal.name}
-          className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
-        />
+        {meal.image ? (
+          <img
+            src={meal.image}
+            alt={meal.name}
+            className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <span className="grid h-full w-full place-items-center text-[#b89a92]">
+            <UtensilsCrossed aria-hidden="true" className="size-14" />
+          </span>
+        )}
         <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/65 to-transparent" />
         <span className="absolute left-4 top-4 rounded-full bg-[#fff8ee]/92 px-3 py-1 text-xs font-bold uppercase tracking-[0.12em] text-[#633447] backdrop-blur">
           Night {index + 1}
@@ -37,7 +50,7 @@ export function MealCard({ meal, index, locked, onLockChange }: MealCardProps) {
 
       <div className="flex min-h-36 flex-col justify-between gap-5 p-5 sm:p-6">
         <div>
-          <p className="mb-1 text-sm font-semibold text-[#a2545f]">{meal.ethnicity}</p>
+          <p className="mb-1 text-sm font-semibold text-[#a2545f]">{meal.cuisine}</p>
           <h2 className="text-balance font-serif text-[1.65rem] font-semibold leading-[1.08] tracking-[-0.025em] text-[#321827]">
             {meal.name}
           </h2>
@@ -47,7 +60,13 @@ export function MealCard({ meal, index, locked, onLockChange }: MealCardProps) {
               Not a favorite for {meal.dislikedBy.join(", ")}
             </p>
           )}
+          <p className="mt-3 flex items-center gap-1.5 text-sm text-[#765d68]">
+            <CalendarCheck aria-hidden="true" className="size-4" />
+            {lastCooked}
+          </p>
         </div>
+
+        <div className="space-y-2">
 
         <label
           htmlFor={lockId}
@@ -65,6 +84,18 @@ export function MealCard({ meal, index, locked, onLockChange }: MealCardProps) {
             className="size-5 border-[#b67b83] data-[state=checked]:border-[#8d4050] data-[state=checked]:bg-[#8d4050]"
           />
         </label>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!canRecord}
+          aria-label={`Cooked this: ${meal.name}`}
+          onClick={() => onCooked(meal)}
+          className="h-12 w-full rounded-2xl border-[#d7bbb4] bg-white text-sm font-bold text-[#8d4050] hover:bg-[#f7eee8] hover:text-[#753344]"
+        >
+          <ChefHat aria-hidden="true" className="size-4" />
+          Cooked this
+        </Button>
+        </div>
       </div>
     </article>
   );

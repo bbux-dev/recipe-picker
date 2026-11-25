@@ -67,8 +67,12 @@ Requirements and verification evidence are the durable artifacts; planning and s
 
 ## Current Product and Migration Context
 
-- Today, recipes and images ship with the public static app. Suggestions and locks are temporary device-local state;
-  there is no application backend, shared household store, authentication, or cooking history.
+- The deployed app (from `main`) is still the public static site with a bundled catalog and no backend. On this
+  branch (migration plan Phases 1–3) the app loads recipes and cooking history from the household API, records
+  preparations through **Cooked this**, and has a History screen. That API runs only locally so far; this branch
+  cannot be deployed to the static AWS hosting. Suggestions and locks remain temporary device-local state.
+- Not implemented yet: history-aware suggestions (Phase 4), the in-app recipe editor and photo upload UI (Phase 5),
+  and all Cloudflare infrastructure (Phases 6–7).
 - The requested next direction is durable preparation history, history-aware suggestions, and easy recipe entry.
   The proposal is in `.planning/meal-history-cloudflare-migration-plan.md`, drawing on `../trip-planner`.
 - Distinguish proposed behavior from implemented behavior. The migration plan's shared login, cooldown, household
@@ -84,7 +88,19 @@ Requirements and verification evidence are the durable artifacts; planning and s
   interaction lifecycles and progressive model-context tools.
 - `web/lib/meal-selection.ts` owns pure selection rules. Keep domain calculations independent of React, browser
   storage, and future backend adapters. Inject randomness and time where needed for reproducible behavior.
-- `web/types/meal.ts` defines the current UI model. `web/data/meals.ts` adapts the JSON catalog into that model.
+- `shared/` holds the framework-independent store model (`Recipe`, `Preparation`, `Store`), runtime validation,
+  calendar-date helpers, and the legacy catalog seed conversion. It uses explicit `.ts` import extensions so Node
+  can run it directly; keep it free of React, DOM, and Node-only APIs.
+- `server/handler.ts` is the household API on web-standard Request/Response with injected storage, clock, and
+  media IDs. `server/storage.ts` defines the conditional-write contract; correctness across instances must come
+  from that contract, never an in-memory lock. `server/file-storage.ts` and `server/local.ts` are the local runtime;
+  `server/memory-storage.ts` is the conditional fake for tests. There is no Worker or R2 adapter yet.
+- `web/lib/store-client.ts` is the only writer to the API: one save in flight, queued edits, reconciliation after
+  an unconfirmed save, paused saving on conflict, and a read-only snapshot when the server is unreachable. Components
+  reach it through `web/lib/household-context.ts`; `web/components/app.tsx` owns loading and refresh-on-focus.
+- The UI model is the shared `Recipe` (`@shared/*` alias). `web/lib/history.ts` holds pure history selectors and
+  edits; callers create record IDs and timestamps. `web/data/meals.json` is only the seed source now.
+- `web/test/` holds test support that runs components against the real API handler over in-memory storage.
   Keep format conversion at boundaries rather than spreading snake_case/camelCase or image-path conversions through UI code.
 - `admin/server/` owns Node filesystem operations; `admin/shared/` holds editor contracts; `admin/src/` owns the editor UI.
   Its filesystem API exists only in Vite development and is not included in the public deployment.
@@ -147,8 +163,10 @@ rules, broad refactors, hosting changes, and releases warrant broader coverage.
   Add controlled dates and preparation histories when introducing recency behavior.
 - Exercise the real storage boundary for persistence changes; an in-memory success mock does not establish that
   browser or filesystem data survives reloads or failed writes.
-- `tools/smoke.mjs` is the current Playwright-based browser smoke script against an already-running URL. It requires
-  a Chrome binary, optionally configured with `CHROME_PATH`; it is not a configured Playwright test suite.
+- `tools/smoke.mjs` is the current Playwright-based browser smoke script against an already-running URL with the
+  household API reachable at the same origin. It requires a Chrome binary, optionally configured with `CHROME_PATH`;
+  it is not a configured Playwright test suite. Its cooking-record steps write to the household and run only against
+  localhost unless `SMOKE_WRITE=1`; point it at a throwaway `DATA_DIR`.
 - Inspect smoke assertions against the intended behavior before treating them as release evidence. Resolve stale
   assertions against requirements, and report failures honestly rather than assuming the script is authoritative.
 - For UI/cache changes, check the built app, CSP behavior, offline reload after caching, and upgrade from a previously
@@ -165,18 +183,21 @@ separate dependency installations and lockfiles; do not assume a root install in
 pnpm install
 pnpm --dir web install --frozen-lockfile
 pnpm --dir admin install --frozen-lockfile
-pnpm --dir web dev                         # Web app: http://localhost:5173
+pnpm --dir web dev                         # Web app: http://localhost:5173 (needs `pnpm api` running)
 pnpm admin                                 # Local editor: http://127.0.0.1:5174
 pnpm --dir web lint
 pnpm --dir web test
 pnpm --dir web build                        # Typecheck + static Vite build in web/dist/
 pnpm check:admin                            # Admin typecheck + tests
 pnpm typecheck                             # Root SST config; requires generated SST platform types
+pnpm check:shared                          # shared/ + server/ + tools/ typecheck and root Vitest suite
+pnpm seed                                  # Validate catalog -> store conversion; optional output path
+pnpm seed data/store.json && pnpm api      # Local household API: http://127.0.0.1:8787 (proxied by web dev)
 pnpm --dir web preview                     # Built app: http://localhost:4173
-node tools/smoke.mjs http://localhost:4173/  # Run against the separate preview process
+node tools/smoke.mjs http://localhost:4173/  # Run against the separate preview process, with `pnpm api` running
 ```
 
-There is no root `test`, `build`, or unified `check` script today. Do not report proposed backend, migration,
+Root `pnpm test` covers only `shared/`, `server/`, and `tools/`; there is no root `build` or unified `check` script today. Do not report proposed backend, migration,
 or browser-suite commands as available until they are implemented. Keep README instructions accurate as tooling changes.
 
 ## Offline Behavior and Deployment

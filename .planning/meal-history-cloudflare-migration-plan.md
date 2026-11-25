@@ -1,6 +1,6 @@
 # Recipe Picker: cooking history and Cloudflare migration
 
-Status: proposed implementation plan; no application or infrastructure changes made.
+Status: Phases 1–3 implemented locally (shared model, API with local storage, store client, **Cooked this**, History). Phases 4–7 remain proposed. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
 Date: 2026-11-17.
 Inspected checkouts: `recipe-picker` at `9638867`; `../trip-planner` at `85abfb8`.
 
@@ -283,6 +283,18 @@ Expected household usage is modest, but account-wide usage and plan limits must 
 | Meaning of adding a recipe | Quick meal entry, optional link, ingredients/instructions/photo | Before editor work; avoids requiring full recipe content for existing meals |
 | Household calendar | `America/Los_Angeles` unless another household setting is chosen | Before date/history tests |
 | Recovery window | Ninety days of revision snapshots; retain referenced media | Before production backup configuration |
+
+Decisions taken while implementing Phases 1–2 (revisit if they prove wrong):
+
+- A missing store is never created implicitly. `GET /api/store` answers `404 uninitialized`; only a `PUT` at `rev: 0` creates it, with a create-only write.
+- Snapshot ordering: the revision being replaced is archived as `backups/rev-<n>.json` before the conditional commit. A failed backup aborts the save (`503`), so nothing is committed and a retry is safe.
+- Stored documents are read without the future-date check, so a later time zone change cannot make saved history unreadable. Submitted documents are checked against the household's today.
+- After an unconfirmed save the client refetches before resubmitting: same revision means not committed; next revision with identical content means committed; anything else is a conflict. It compares the whole document, not recipe/date.
+- New edits are refused while a conflict is unresolved, to keep the local draft from diverging further.
+- The read-only offline snapshot (planned for Phase 5) was brought forward to Phase 3, because loading the catalog from the API would otherwise have stopped offline launches from rendering. Service worker cache is `recipe-picker-v4` and bypasses `/api/` and `/media/`; upgrading an installed v3 client is still unverified.
+- A save that cannot be confirmed closes the form and leaves the record pending behind the save status (Retry, Export my copy, Discard my changes). Keeping the form open would invite a duplicate submission.
+- Removing a history record is immediate with an Undo that restores the identical record; there is no confirmation prompt.
+- Uploads are WebP only, at most 5 MB, named with 128 random bits. Media requires the household login and is cached privately.
 
 These are proposed product defaults, not blockers to producing the local implementation. Confirm the public-access change and cloud release choices before publishing.
 
