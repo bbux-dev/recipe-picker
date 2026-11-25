@@ -1,0 +1,413 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Preparation, Store } from "../shared/types.ts";
+import { createHandler, MAX_IMAGE_BYTES, MAX_STORE_BYTES } from "./handler.ts";
+import { createMemoryMedia, createMemoryStorage } from "./memory-storage.ts";
+
+const ORIGIN = "https://meals.example";
+const AUTH = `Basic ${btoa("household:correct horse")}`;
+const now = () => new Date("2026-11-25T02:30:00Z"); // 2026-11-24 in Los Angeles
+
+function household(overrides: Partial<Store> = {}): Store {
+  return {
+    schemaVersion: 1,
+    rev: 4,
+    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+    recipes: [{ id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] }],
+    preparations: [],
+    ...overrides,
+  };
+}
+
+function cooked(id: string, overrides: Partial<Preparation> = {}): Preparation {
+  return {
+    id,
+    recipeId: "tacos",
+    recipeNameAtTime: "Tacos",
+    preparedOn: "2026-11-24",
+    recordedAt: "2026-11-25T02:30:00Z",
+    ...overrides,
+  };
+}
+
+function webp(size = 64) {
+  const bytes = new Uint8Array(size);
+  bytes.set(new TextEncoder().encode("RIFF"), 0);
+  bytes.set(new TextEncoder().encode("WEBP"), 8);
+  return bytes;
+}
+
+type Body = { code?: string; details?: string[]; store?: Store; path: string };
+
+async function body(response: Response | Promise<Response>) {
+  return (await (await response).json()) as Body;
+}
+
+function setup(initial: Store | null = household()) {
+  const storage = createMemoryStorage(initial);
+  const media = createMemoryMedia();
+  let nextMediaId = 0;
+  const options = {
+    storage,
+    media,
+    user: "household",
+    password: "correct horse",
+    now,
+    mediaId: () => String((nextMediaId += 1)).padStart(32, "0"),
+  };
+  return { storage, media, handle: createHandler(options), options };
+}
+
+function request(path: string, init: RequestInit & { headers?: Record<string, string> } = {}) {
+  const { headers, ...rest } = init;
+  return new Request(`${ORIGIN}${path}`, { ...rest, headers: { Authorization: AUTH, ...headers } });
+}
+
+function put(store: unknown, headers: Record<string, string> = {}) {
+  return request("/api/store", {
+    method: "PUT",
+    body: typeof store === "string" ? store : JSON.stringify(store),
+    headers: { "Content-Type": "application/json", "X-Requested-With": "recipe-picker", Origin: ORIGIN, ...headers },
+  });
+}
+
+function upload(body: Uint8Array, headers: Record<string, string> = {}) {
+  return request("/api/images", {
+    method: "POST",
+    body: body as Uint8Array<ArrayBuffer>,
+    headers: { "Content-Type": "image/webp", "X-Requested-With": "recipe-picker", Origin: ORIGIN, ...headers },
+  });
+}
+
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("authentication", () => {
+  it.each([
+    ["no credentials", {}],
+    ["a wrong password", { Authorization: `Basic ${btoa("household:wrong")}` }],
+    ["a wrong user", { Authorization: `Basic ${btoa("someone:correct horse")}` }],
+    ["malformed credentials", { Authorization: "Basic %%%" }],
+    ["another scheme", { Authorization: "Bearer correct horse" }],
+  ])("rejects %s on every route without caching the failure", async (_label, headers) => {
+    const { handle, storage } = setup();
+
+    for (const [path, method] of [
+      ["/api/store", "GET"],
+      ["/api/store", "PUT"],
+      ["/api/images", "POST"],
+      ["/media/00000000000000000000000000000001.webp", "GET"],
+      ["/", "GET"],
+    ]) {
+      const response = await handle(new Request(`${ORIGIN}${path}`, { method, headers }));
+      expect(response.status, `${method} ${path}`).toBe(401);
+      expect(response.headers.get("WWW-Authenticate")).toContain("Basic");
+      expect(response.headers.get("Cache-Control")).toContain("no-store");
+    }
+    expect(storage.current()).toEqual(household());
+  });
+});
+
+describe("GET /api/store", () => {
+  it("returns the household document without caching", async () => {
+    const { handle } = setup();
+
+    const response = await handle(request("/api/store"));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    expect(await response.json()).toEqual(household());
+  });
+
+  it("reports a household that was never created instead of inventing an empty one", async () => {
+    const { handle, storage } = setup(null);
+
+    const response = await handle(request("/api/store"));
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "uninitialized" });
+    expect(storage.current()).toBeNull();
+  });
+
+  it("refuses to serve or overwrite stored data it cannot understand", async () => {
+    const { handle, storage } = setup();
+    const damaged = { ...household(), recipes: "oops" };
+    storage.replace(damaged);
+
+    const read = await handle(request("/api/store"));
+    const write = await handle(put(household()));
+
+    expect(read.status).toBe(500);
+    expect(await read.json()).toMatchObject({ code: "storage-invalid" });
+    expect(write.status).toBe(500);
+    expect(storage.current()).toEqual(damaged);
+  });
+
+  it("still serves history after the household time zone moves a date into the future", async () => {
+    // Recorded as "today" in UTC; after switching to Los Angeles that date is tomorrow.
+    const stored = household({
+      settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+      preparations: [cooked("p1", { preparedOn: "2026-11-25" })],
+    });
+    const { handle } = setup(stored);
+
+    expect((await handle(request("/api/store"))).status).toBe(200);
+  });
+});
+
+describe("PUT /api/store", () => {
+  it("saves at the current revision, advances it, and archives the replaced revision", async () => {
+    const { handle, storage } = setup();
+    const next = household({ preparations: [cooked("p1")] });
+
+    const response = await handle(put(next));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ rev: 5 });
+    expect(storage.current()).toEqual({ ...next, rev: 5 });
+    expect(storage.backups.get(4)).toEqual(household());
+  });
+
+  it("rejects a stale revision with the latest document and changes nothing", async () => {
+    const { handle, storage } = setup();
+    await handle(put(household({ preparations: [cooked("first-tab")] })));
+
+    const response = await handle(put(household({ preparations: [cooked("stale-tab")] })));
+
+    expect(response.status).toBe(409);
+    const body = await response.json();
+    expect(body).toMatchObject({ code: "stale", store: { rev: 5, preparations: [{ id: "first-tab" }] } });
+    expect(storage.current()?.preparations.map((entry) => entry.id)).toEqual(["first-tab"]);
+  });
+
+  it("lets only one of two servers overwrite the same revision", async () => {
+    // Two handlers stand in for two Worker instances: nothing in memory is shared but the storage.
+    const { storage, options } = setup();
+    const [first, second] = [createHandler(options), createHandler(options)];
+    storage.alignNextReads(2);
+
+    const responses = await Promise.all([
+      first(put(household({ preparations: [cooked("a")] }))),
+      second(put(household({ preparations: [cooked("b")] }))),
+    ]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const winner = responses[0].status === 200 ? "a" : "b";
+    const loser = await body(responses.find((response) => response.status === 409)!);
+    expect(storage.current()).toMatchObject({ rev: 5, preparations: [{ id: winner }] });
+    expect(loser.store).toEqual(storage.current());
+  });
+
+  it("creates the household only from a first import at revision 0", async () => {
+    const { handle, storage } = setup(null);
+
+    const response = await handle(put(household({ rev: 0 })));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ rev: 1 });
+    expect(storage.current()).toEqual(household({ rev: 1 }));
+    expect(storage.backups.size).toBe(0);
+  });
+
+  it("treats a later revision arriving at an empty store as missing data, not a fresh start", async () => {
+    const { handle, storage } = setup(null);
+
+    const response = await handle(put(household({ rev: 4 })));
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "uninitialized" });
+    expect(storage.current()).toBeNull();
+  });
+
+  it("lets only one of two racing first imports create the household", async () => {
+    const { storage, options } = setup(null);
+    const [first, second] = [createHandler(options), createHandler(options)];
+    storage.alignNextReads(2);
+    const fromA = household({ rev: 0, recipes: [{ ...household().recipes[0], name: "From A" }] });
+    const fromB = household({ rev: 0, recipes: [{ ...household().recipes[0], name: "From B" }] });
+
+    const responses = await Promise.all([first(put(fromA)), second(put(fromB))]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const winner = responses[0].status === 200 ? "From A" : "From B";
+    expect(storage.current()).toMatchObject({ rev: 1, recipes: [{ name: winner }] });
+    const loser = await body(responses.find((response) => response.status === 409)!);
+    expect(loser.store).toEqual(storage.current());
+  });
+
+  it("saves nothing when the backup fails, so a retry cannot duplicate a record", async () => {
+    const { handle, storage } = setup();
+    const next = household({ preparations: [cooked("p1")] });
+    storage.failNextBackup();
+
+    const failed = await handle(put(next));
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toMatchObject({ code: "backup-failed" });
+    expect(storage.current()).toEqual(household());
+
+    const retried = await handle(put(next));
+    expect(retried.status).toBe(200);
+    expect(storage.current()?.preparations).toEqual([cooked("p1")]);
+  });
+
+  it("tolerates archiving one revision twice", async () => {
+    const { handle, storage, options } = setup();
+    await storage.backup(household());
+
+    expect((await createHandler(options)(put(household({ preparations: [cooked("p1")] })))).status).toBe(200);
+    expect((await handle(put(household({ rev: 5, preparations: [cooked("p1"), cooked("p2")] })))).status).toBe(200);
+    expect([...storage.backups.keys()]).toEqual([4, 5]);
+  });
+
+  it("explains invalid documents field by field and saves nothing", async () => {
+    const { handle, storage } = setup();
+    const invalid = household({
+      recipes: [{ ...household().recipes[0], name: "" }],
+      preparations: [cooked("p1", { recipeId: "pasta" })],
+    });
+
+    const response = await handle(put(invalid));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      code: "invalid",
+      details: ["recipes[0].name: is required.", "preparations[0].recipeId: must refer to a recipe in the catalog."],
+    });
+    expect(storage.current()).toEqual(household());
+  });
+
+  it("rejects a preparation dated after the household's today", async () => {
+    const { handle } = setup();
+
+    const response = await handle(put(household({ preparations: [cooked("p1", { preparedOn: "2026-11-25" })] })));
+
+    expect(response.status).toBe(400);
+    expect((await body(response)).details).toEqual(["preparations[0].preparedOn: must not be after today (2026-11-24)."]);
+  });
+
+  it("rejects other schema versions, malformed JSON, and oversized bodies", async () => {
+    const { handle, storage } = setup();
+
+    const version = await handle(put({ ...household(), schemaVersion: 2 }));
+    expect(version.status).toBe(400);
+    expect(await version.json()).toMatchObject({ code: "incompatible-version" });
+
+    const malformed = await handle(put("{not json"));
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toMatchObject({ code: "invalid" });
+
+    const oversized = await handle(put(household({ recipes: [{ ...household().recipes[0], notes: "x".repeat(MAX_STORE_BYTES) }] })));
+    expect(oversized.status).toBe(413);
+    expect(storage.current()).toEqual(household());
+  });
+
+  it.each([
+    ["without the app header", { "X-Requested-With": "" }],
+    ["from another origin", { Origin: "https://evil.example" }],
+  ])("refuses a write %s", async (_label, headers) => {
+    const { handle, storage } = setup();
+
+    const response = await handle(put(household({ preparations: [cooked("p1")] }), headers));
+
+    expect(response.status).toBe(403);
+    expect(storage.current()).toEqual(household());
+  });
+});
+
+describe("images", () => {
+  it("stores a WebP under an immutable media path and serves it back", async () => {
+    const { handle, media } = setup();
+    const image = webp(200);
+
+    const created = await handle(upload(image));
+
+    expect(created.status).toBe(201);
+    const { path } = await body(created);
+    expect(path).toBe("/media/00000000000000000000000000000001.webp");
+    expect(media.objects.size).toBe(1);
+
+    const served = await handle(request(path));
+    expect(served.status).toBe(200);
+    expect(served.headers.get("Content-Type")).toBe("image/webp");
+    expect(served.headers.get("Cache-Control")).toContain("immutable");
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(image);
+  });
+
+  it("gives every upload a new name, so existing references never change content", async () => {
+    const { handle } = setup();
+
+    const first = await body(handle(upload(webp())));
+    const second = await body(handle(upload(webp())));
+
+    expect(first.path).not.toBe(second.path);
+  });
+
+  it("generates unpredictable 128-bit names by default", async () => {
+    const { storage, media } = setup();
+    const handle = createHandler({ storage, media, user: "household", password: "correct horse" });
+
+    const { path } = await body(handle(upload(webp())));
+
+    expect(path).toMatch(/^\/media\/[a-f0-9]{32}\.webp$/);
+  });
+
+  it("rejects uploads that are not WebP, whatever they claim to be", async () => {
+    const { handle, media } = setup();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+    expect((await handle(upload(png))).status).toBe(415);
+    expect((await handle(upload(webp(), { "Content-Type": "image/png" }))).status).toBe(415);
+    expect((await handle(upload(new Uint8Array(0)))).status).toBe(415);
+    expect(media.objects.size).toBe(0);
+  });
+
+  it("rejects oversized and cross-site uploads", async () => {
+    const { handle, media } = setup();
+
+    expect((await handle(upload(webp(MAX_IMAGE_BYTES + 1)))).status).toBe(413);
+    expect((await handle(upload(webp(), { Origin: "https://evil.example" }))).status).toBe(403);
+    expect((await handle(upload(webp(), { "X-Requested-With": "" }))).status).toBe(403);
+    expect(media.objects.size).toBe(0);
+  });
+
+  it.each(["/media/missing.webp", "/media/..%2Fstore.json", "/media/00000000000000000000000000000009.webp"])(
+    "answers 404 for %s",
+    async (path) => {
+      const { handle } = setup();
+      expect((await handle(request(path))).status).toBe(404);
+    },
+  );
+});
+
+describe("routing", () => {
+  it("answers unknown API paths with a JSON error rather than the app shell", async () => {
+    const fallback = vi.fn(async () => new Response("<html>"));
+    const { options } = setup();
+    const handle = createHandler({ ...options, fallback });
+
+    const response = await handle(request("/api/unknown"));
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Content-Type")).toContain("application/json");
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsupported methods", async () => {
+    const { handle } = setup();
+
+    expect((await handle(request("/api/store", { method: "DELETE" }))).status).toBe(405);
+    expect((await handle(request("/api/images"))).status).toBe(405);
+    expect((await handle(request("/media/00000000000000000000000000000001.webp", { method: "DELETE" }))).status).toBe(405);
+  });
+
+  it("hands other authenticated requests to the fallback", async () => {
+    const { options } = setup();
+    const handle = createHandler({ ...options, fallback: async () => new Response("<html>") });
+
+    expect(await (await handle(request("/history"))).text()).toBe("<html>");
+    expect((await createHandler(options)(request("/history"))).status).toBe(404);
+  });
+});
