@@ -291,6 +291,99 @@ describe("cooking history", () => {
   });
 });
 
+describe("suggestions and cooking history", () => {
+  const names = () => screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+
+  it("leaves a recently cooked meal out of a new plan when enough others fit", async () => {
+    window.localStorage.clear();
+    open(createMemoryStorage(household({ preparations: [cooked("p1", "tacos", "2026-11-23")] })));
+
+    await screen.findAllByRole("heading", { level: 2 });
+    expect(names().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
+    expect(screen.queryByText("Recent repeat")).toBeNull();
+  });
+
+  it("suggests a meal cooked again after the household's cooldown has passed", async () => {
+    window.localStorage.clear();
+    const preparations = [cooked("p1", "tacos", "2026-11-23"), cooked("p2", "pasta", "2026-11-17")];
+    open(createMemoryStorage(household({ preparations })));
+
+    await screen.findAllByRole("heading", { level: 2 });
+    expect(names().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
+    expect(screen.queryByText("Recent repeat")).toBeNull();
+  });
+
+  it("falls back to the least recent meal and says so when the others cannot fill the plan", async () => {
+    window.localStorage.clear();
+    const preparations = [cooked("p1", "tacos", "2026-11-23"), cooked("p2", "pasta", "2026-11-20")];
+    open(createMemoryStorage(household({ preparations })));
+
+    await screen.findAllByRole("heading", { level: 2 });
+    expect(names().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
+    expect(within(card("Pasta")).getByText("Recent repeat")).toBeTruthy();
+    expect(screen.getAllByText("Recent repeat")).toHaveLength(1);
+    expect(screen.getByText(/Pasta was cooked in the last 7 days/)).toBeTruthy();
+  });
+
+  it("keeps the visible plan when a meal is recorded, then replaces that meal on the next shuffle", async () => {
+    const storage = createMemoryStorage(household());
+    const { user } = open(storage);
+    await screen.findByRole("heading", { name: "Tacos" });
+
+    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
+    await user.click(screen.getByRole("button", { name: "Save to history" }));
+    await waitFor(() => expect(saved(storage)).toHaveLength(1));
+    expect(names()).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
+
+    await user.click(screen.getByRole("button", { name: "Shuffle unlocked meals" }));
+    expect(names().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
+    expect(screen.queryByText("Recent repeat")).toBeNull();
+  });
+
+  it("keeps a locked meal through a shuffle even though it was just cooked", async () => {
+    const storage = createMemoryStorage(household({ preparations: [cooked("p1", "tacos", "2026-11-23")] }));
+    const { user } = open(storage);
+    await screen.findByRole("heading", { name: "Tacos" });
+
+    await user.click(screen.getByRole("checkbox", { name: "Lock Tacos" }));
+    await user.click(screen.getByRole("button", { name: "Shuffle unlocked meals" }));
+
+    expect(names()[0]).toBe("Tacos");
+    expect(names()).toContain("Quiche");
+    expect(screen.queryByText("Recent repeat")).toBeNull();
+  });
+
+  it("shows fewer meals with the reason when the recipes cannot be combined", async () => {
+    window.localStorage.clear();
+    const recipes = ["a", "b", "c", "d", "e"].map((id) => recipe(id, `Taco ${id}`, "Mexican"));
+    open(createMemoryStorage(household({ recipes })));
+
+    expect(await screen.findAllByRole("heading", { level: 2 })).toHaveLength(1);
+    expect(screen.getByText(/Only 1 of your recipes fit together/)).toBeTruthy();
+  });
+
+  it("keeps locked meals that a recipe change made incompatible, explains it, and adds no more", async () => {
+    const recipes = [
+      recipe("tacos", "Tacos", "Mexican", { difficulty: "hard" }),
+      recipe("pasta", "Pasta", "Italian", { difficulty: "hard" }),
+      recipe("ramen", "Ramen", "Japanese"),
+      recipe("curry", "Curry", "Indian"),
+      recipe("stew", "Stew", "Irish", { difficulty: "hard" }),
+      recipe("quiche", "Quiche", "French"),
+      recipe("soup", "Soup", "Thai"),
+    ];
+    showPlan(PLAN, ["tacos", "pasta"]);
+    const { user } = open(createMemoryStorage(household({ recipes })));
+    await screen.findByRole("heading", { name: "Tacos" });
+
+    expect(screen.getByText(/The meals you kept include more than one hard meal/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Shuffle unlocked meals" }));
+
+    expect(names().slice(0, 2)).toEqual(["Tacos", "Pasta"]);
+    expect(names().slice(2).sort()).toEqual(["Quiche", "Soup"]);
+  });
+});
+
 describe("more than one device", () => {
   it("shows a meal recorded on another device when this one comes back into view", async () => {
     const storage = createMemoryStorage(household());

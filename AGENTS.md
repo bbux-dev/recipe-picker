@@ -68,11 +68,14 @@ Requirements and verification evidence are the durable artifacts; planning and s
 ## Current Product and Migration Context
 
 - The deployed app (from `main`) is still the public static site with a bundled catalog and no backend. On this
-  branch (migration plan Phases 1–3) the app loads recipes and cooking history from the household API, records
+  branch (migration plan Phases 1–4) the app loads recipes and cooking history from the household API, records
   preparations through **Cooked this**, and has a History screen. That API runs only locally so far; this branch
   cannot be deployed to the static AWS hosting. Suggestions and locks remain temporary device-local state.
-- Not implemented yet: history-aware suggestions (Phase 4), the in-app recipe editor and photo upload UI (Phase 5),
-  and all Cloudflare infrastructure (Phases 6–7).
+- Suggestions use cooking history: meals cooked within the household's `repeatCooldownDays` are picked only when
+  nothing else fits, and are then marked **Recent repeat**. A plan is chosen once; later history changes update
+  labels but do not reshuffle what is on screen.
+- Not implemented yet: the in-app recipe editor and photo upload UI (Phase 5) and all Cloudflare infrastructure
+  (Phases 6–7).
 - The requested next direction is durable preparation history, history-aware suggestions, and easy recipe entry.
   The proposal is in `.planning/meal-history-cloudflare-migration-plan.md`, drawing on `../trip-planner`.
 - Distinguish proposed behavior from implemented behavior. The migration plan's shared login, cooldown, household
@@ -86,7 +89,8 @@ Requirements and verification evidence are the durable artifacts; planning and s
 
 - `web/src/main.tsx` composes the React app; `web/components/` owns screens and reusable UI; `web/hooks/` owns reusable
   interaction lifecycles and progressive model-context tools.
-- `web/lib/meal-selection.ts` owns pure selection rules. Keep domain calculations independent of React, browser
+- `web/lib/meal-selection.ts` owns pure selection rules (`selectPlan` for both a new plan and a shuffle; today,
+  history, and RNG are passed in). Keep domain calculations independent of React, browser
   storage, and future backend adapters. Inject randomness and time where needed for reproducible behavior.
 - `shared/` holds the framework-independent store model (`Recipe`, `Preparation`, `Store`), runtime validation,
   calendar-date helpers, and the legacy catalog seed conversion. It uses explicit `.ts` import extensions so Node

@@ -17,12 +17,24 @@ type ModelContext = {
 type ToolOptions = {
   plan: Meal[];
   lockedIds: Set<string>;
+  /** Latest cooked date (`YYYY-MM-DD`) per recipe ID. */
+  lastPrepared: ReadonlyMap<string, string>;
+  /** Suggestions shown despite being cooked recently, because nothing else fit. */
+  repeatIds: ReadonlySet<string>;
   catalogIds: Set<string>;
   onShuffle: () => void;
   onSetLocks: (mealIds: string[]) => void;
 };
 
-export function useMealPlannerTools({ plan, lockedIds, catalogIds, onShuffle, onSetLocks }: ToolOptions) {
+export function useMealPlannerTools({
+  plan,
+  lockedIds,
+  lastPrepared,
+  repeatIds,
+  catalogIds,
+  onShuffle,
+  onSetLocks,
+}: ToolOptions) {
   useEffect(() => {
     const context = (document as Document & { modelContext?: ModelContext }).modelContext;
     if (!context?.registerTool) return;
@@ -40,18 +52,26 @@ export function useMealPlannerTools({ plan, lockedIds, catalogIds, onShuffle, on
     register({
       name: "get_meal_plan",
       title: "Get meal plan",
-      description: "Read the four current dinner suggestions and which ones are locked.",
+      description:
+        "Read the current dinner suggestions (up to four), which ones are locked, when each was last cooked, and whether it is a recent repeat shown only because nothing else fit.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, untrustedContentHint: false },
       execute: () => ({
-        meals: plan.map((meal) => ({ id: meal.id, name: meal.name, locked: lockedIds.has(meal.id) })),
+        meals: plan.map((meal) => ({
+          id: meal.id,
+          name: meal.name,
+          locked: lockedIds.has(meal.id),
+          lastCookedOn: lastPrepared.get(meal.id) ?? null,
+          recentRepeat: repeatIds.has(meal.id),
+        })),
       }),
     });
 
     register({
       name: "shuffle_unlocked_meals",
       title: "Shuffle unlocked meals",
-      description: "Replace every unlocked dinner suggestion while keeping locked meals in place.",
+      description:
+        "Replace the unlocked dinner suggestions while keeping locked meals in place. Meals not cooked recently are preferred. This never records a meal as cooked.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: false, untrustedContentHint: false },
       execute: () => {
@@ -86,5 +106,5 @@ export function useMealPlannerTools({ plan, lockedIds, catalogIds, onShuffle, on
     });
 
     return () => lifecycle.abort();
-  }, [catalogIds, lockedIds, onSetLocks, onShuffle, plan]);
+  }, [catalogIds, lastPrepared, lockedIds, onSetLocks, onShuffle, plan, repeatIds]);
 }

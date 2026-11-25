@@ -1,6 +1,6 @@
 # Recipe Picker: cooking history and Cloudflare migration
 
-Status: Phases 1–3 implemented locally (shared model, API with local storage, store client, **Cooked this**, History). Phases 4–7 remain proposed. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
+Status: Phases 1–4 implemented locally (shared model, API with local storage, store client, **Cooked this**, History, history-aware suggestions). Phases 5–7 remain proposed. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
 Date: 2026-11-17.
 Inspected checkouts: `recipe-picker` at `9638867`; `../trip-planner` at `85abfb8`.
 
@@ -295,6 +295,10 @@ Decisions taken while implementing Phases 1–2 (revisit if they prove wrong):
 - A save that cannot be confirmed closes the form and leaves the record pending behind the save status (Retry, Export my copy, Discard my changes). Keeping the form open would invite a duplicate submission.
 - Removing a history record is immediate with an Undo that restores the identical record; there is no confirmation prompt.
 - Uploads are WebP only, at most 5 MB, named with 128 random bits. Media requires the household login and is cached privately.
+- Selection (Phase 4) is one function, `selectPlan`, replacing `selectMeals`/`refreshMealPlan`. It searches combinations rather than picking greedily: fill as many slots as the limits allow, then prefer, in order, recipes not on screen and outside the cooldown, recipes not on screen inside the cooldown (longest ago first), and only then the unlocked meals already shown. So on a very small catalog a shuffle can bring in a meal cooked yesterday in preference to re-showing a current pick; this follows item 7 above literally and is easy to reverse by swapping two tier costs.
+- A meal cooked exactly `repeatCooldownDays` days ago is outside the cooldown (seven days means the same weekday last week is available again). A cooldown of 0 turns recency off.
+- Only new fallback picks are marked **Recent repeat**; a meal the household locks or cooks from the visible plan is not. The mark is kept with the device's plan cache and drops if the record that caused it is removed.
+- A plan that cannot be restored from the device cache now drops its locks too, and the header counts only locks on visible meals.
 
 These are proposed product defaults, not blockers to producing the local implementation. Confirm the public-access change and cloud release choices before publishing.
 

@@ -9,6 +9,8 @@ type MealCardProps = {
   locked: boolean;
   /** When this meal was last actually cooked, such as "Cooked yesterday". */
   lastCooked: string;
+  /** True when this was suggested despite being cooked recently, because nothing else fit. */
+  recentRepeat?: boolean;
   /** False while cooking records cannot be saved, for example offline. */
   canRecord: boolean;
   onLockChange: (mealId: string, locked: boolean) => void;
@@ -22,7 +24,16 @@ const difficultyLabels = {
   hard: "Weekend energy",
 } as const;
 
-export function MealCard({ meal, index, locked, lastCooked, canRecord, onLockChange, onCooked }: MealCardProps) {
+export function MealCard({
+  meal,
+  index,
+  locked,
+  lastCooked,
+  recentRepeat = false,
+  canRecord,
+  onLockChange,
+  onCooked,
+}: MealCardProps) {
   const lockId = `lock-${meal.id}`;
 
   return (
@@ -60,9 +71,12 @@ export function MealCard({ meal, index, locked, lastCooked, canRecord, onLockCha
               Not a favorite for {meal.dislikedBy.join(", ")}
             </p>
           )}
-          <p className="mt-3 flex items-center gap-1.5 text-sm text-[#765d68]">
+          <p className="mt-3 flex flex-wrap items-center gap-1.5 text-sm text-[#765d68]">
             <CalendarCheck aria-hidden="true" className="size-4" />
             {lastCooked}
+            {recentRepeat && (
+              <span className="rounded-full bg-[#fbe9d2] px-2 py-0.5 text-xs font-bold text-[#8a4b12]">Recent repeat</span>
+            )}
           </p>
         </div>
 

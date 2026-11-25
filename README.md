@@ -20,6 +20,11 @@ The web dev and preview servers proxy `/api` and `/media` to the API and sign in
 with `HOUSEHOLD_USER`, `HOUSEHOLD_PASSWORD`, `PORT`, `DATA_DIR`, and (for the proxy) `API_URL`. Everything under
 `data/` is ignored by Git: `store.json`, per-revision `backups/`, and uploaded `media/`.
 
+Suggestions use the cooking history. A meal cooked within the household's cooldown (`settings.repeatCooldownDays`
+in the store, 7 by default) is suggested only when nothing else fits the plan, and is then marked **Recent repeat**.
+Locked meals always stay, and count toward the plan's limits: one hard meal, one meal that someone dislikes, and
+no repeated cuisine other than American.
+
 This branch is not deployable to the current static AWS hosting: without the API the app shows a load error.
 
 ## Manage recipes locally

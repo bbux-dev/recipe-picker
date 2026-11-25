@@ -9,7 +9,7 @@ import { useHouseholdToday } from "@/hooks/use-household-today";
 import { useMealPlannerTools } from "@/hooks/use-meal-planner-tools";
 import { activeRecipes, addPreparation, describeLastCooked, lastPreparedByRecipe, type PreparationDetails } from "@/lib/history";
 import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
-import { refreshMealPlan, selectMeals } from "@/lib/meal-selection";
+import { isWithinCooldown, limitConflicts, PLAN_SIZE, selectPlan, type PlanLimit } from "@/lib/meal-selection";
 import { version } from "@/package.json";
 
 const STORAGE_KEY = "recipe-picker-plan-v1";
@@ -18,7 +18,15 @@ const STORAGE_TTL_MS = 60 * 60 * 1000;
 type StoredPlan = {
   mealIds: string[];
   lockedIds: string[];
+  /** Suggestions that were picked despite being cooked recently, because nothing else fit. */
+  repeatIds?: string[];
   cachedAt: number;
+};
+
+const limitDescriptions: Record<PlanLimit, string> = {
+  hard: "more than one hard meal",
+  disliked: "more than one meal that someone dislikes",
+  cuisine: "the same cuisine twice",
 };
 
 type MealPlannerProps = {
@@ -29,6 +37,7 @@ type MealPlannerProps = {
 function readStoredPlan(meals: Recipe[]): {
   plan?: string[];
   lockedIds: Set<string>;
+  repeatIds?: string[];
   cachedAt?: number;
 } {
   try {
@@ -50,9 +59,12 @@ function readStoredPlan(meals: Recipe[]): {
     }
 
     const restoredPlan = parsed.mealIds.filter((id) => meals.some((meal) => meal.id === id));
+    // Locks belong to the plan they were set on, so they are dropped with a plan that cannot be restored.
+    if (restoredPlan.length !== PLAN_SIZE) return { lockedIds: new Set(), cachedAt: parsed.cachedAt };
     return {
-      plan: restoredPlan.length === 4 ? restoredPlan : undefined,
+      plan: restoredPlan,
       lockedIds: new Set(parsed.lockedIds),
+      repeatIds: Array.isArray(parsed.repeatIds) ? parsed.repeatIds : [],
       cachedAt: parsed.cachedAt,
     };
   } catch {
@@ -68,9 +80,18 @@ export function MealPlanner({ store }: MealPlannerProps) {
   const today = useHouseholdToday(store.settings.timeZone);
   const lastPrepared = useMemo(() => lastPreparedByRecipe(store.preparations), [store.preparations]);
 
+  const cooldownDays = store.settings.repeatCooldownDays;
+
   const [stored] = useState(() => readStoredPlan(meals));
-  // The plan holds IDs so a renamed recipe shows its new name and keeps its slot and lock.
-  const [planIds, setPlanIds] = useState(() => stored.plan ?? selectMeals(meals).map((meal) => meal.id));
+  // The plan holds IDs so a renamed recipe shows its new name and keeps its slot and lock. It is
+  // chosen once from the history known at that moment; later history changes update the labels
+  // but never reshuffle what is on screen.
+  const [suggestion, setSuggestion] = useState(() => {
+    if (stored.plan) return { mealIds: stored.plan, repeatIds: stored.repeatIds ?? [] };
+    const picked = selectPlan(meals, { today, cooldownDays, lastPrepared });
+    return { mealIds: picked.meals.map((meal) => meal.id), repeatIds: picked.recentRepeatIds };
+  });
+  const planIds = suggestion.mealIds;
   const [lockedIds, setLockedIds] = useState<Set<string>>(stored.lockedIds);
   const [cachedAt] = useState(() => stored.cachedAt ?? Date.now());
   const [cooking, setCooking] = useState<Recipe | null>(null);
@@ -80,15 +101,25 @@ export function MealPlanner({ store }: MealPlannerProps) {
     [meals, planIds],
   );
   const canRecord = !offline && save !== "conflict";
+  const lockedMeals = useMemo(() => plan.filter((meal) => lockedIds.has(meal.id)), [lockedIds, plan]);
+  const lockConflicts = useMemo(() => limitConflicts(lockedMeals), [lockedMeals]);
+  // A fallback pick stops being a repeat if the record that made it one is corrected or removed.
+  const repeatIds = useMemo(
+    () =>
+      new Set(suggestion.repeatIds.filter((id) => isWithinCooldown(lastPrepared.get(id), today, cooldownDays))),
+    [cooldownDays, lastPrepared, suggestion.repeatIds, today],
+  );
+  const shownRepeats = plan.filter((meal) => repeatIds.has(meal.id));
 
   useEffect(() => {
     const stored: StoredPlan = {
       mealIds: planIds,
       lockedIds: [...lockedIds],
+      repeatIds: suggestion.repeatIds,
       cachedAt,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-  }, [cachedAt, lockedIds, planIds]);
+  }, [cachedAt, lockedIds, planIds, suggestion.repeatIds]);
 
   useEffect(() => {
     if ("serviceWorker" in navigator) {
@@ -99,8 +130,13 @@ export function MealPlanner({ store }: MealPlannerProps) {
   }, []);
 
   const handleRefresh = useCallback(() => {
-    setPlanIds(refreshMealPlan(meals, plan, lockedIds).map((meal) => meal.id));
-  }, [lockedIds, meals, plan]);
+    const picked = selectPlan(meals, { today, cooldownDays, lastPrepared, current: plan, lockedIds });
+    setSuggestion({
+      mealIds: picked.meals.map((meal) => meal.id),
+      // A locked fallback pick keeps its mark; unlocked ones were just replaced.
+      repeatIds: [...suggestion.repeatIds.filter((id) => lockedIds.has(id)), ...picked.recentRepeatIds],
+    });
+  }, [cooldownDays, lastPrepared, lockedIds, meals, plan, suggestion.repeatIds, today]);
 
   // The record's ID and timestamp are fixed when the form is submitted, so a retried save
   // carries the same record instead of adding another.
@@ -128,6 +164,8 @@ export function MealPlanner({ store }: MealPlannerProps) {
   useMealPlannerTools({
     plan,
     lockedIds,
+    lastPrepared,
+    repeatIds,
     catalogIds,
     onShuffle: handleRefresh,
     onSetLocks: handleSetLocks,
@@ -150,7 +188,7 @@ export function MealPlanner({ store }: MealPlannerProps) {
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden rounded-full border border-[#d7bbb4] bg-white/45 px-4 py-2 text-sm font-semibold text-[#765d68] backdrop-blur sm:block">
-              {lockedIds.size} of 4 saved
+              {lockedMeals.length} of {PLAN_SIZE} saved
             </span>
             <AppMenu
               recipes={meals}
@@ -196,6 +234,7 @@ export function MealPlanner({ store }: MealPlannerProps) {
               index={index}
               locked={lockedIds.has(meal.id)}
               lastCooked={describeLastCooked(lastPrepared.get(meal.id), today)}
+              recentRepeat={repeatIds.has(meal.id)}
               canRecord={canRecord}
               onLockChange={handleLockChange}
               onCooked={setCooking}
@@ -203,11 +242,30 @@ export function MealPlanner({ store }: MealPlannerProps) {
           ))}
         </section>
 
-        {plan.length < 4 && (
-          <p className="mt-6 text-center text-sm text-[#765d68]">
-            {plan.length === 0 ? "There are no recipes to suggest yet." : "There are not enough recipes to fill four nights."}
-          </p>
-        )}
+        <div className="mx-auto mt-6 max-w-2xl space-y-2 text-pretty text-center text-sm text-[#765d68] empty:hidden">
+          {plan.length < PLAN_SIZE && (
+            <p>
+              {plan.length === 0 && meals.length === 0
+                ? "There are no recipes to suggest yet."
+                : meals.length < PLAN_SIZE
+                  ? "There are not enough recipes to fill four nights."
+                  : `Only ${plan.length} of your recipes fit together. A plan has at most one hard meal, one meal that someone dislikes, and one meal from each cuisine other than American.`}
+            </p>
+          )}
+          {shownRepeats.length > 0 && (
+            <p>
+              {new Intl.ListFormat("en-US").format(shownRepeats.map((meal) => meal.name))}{" "}
+              {shownRepeats.length === 1 ? "was" : "were"} cooked in the last {cooldownDays} days. There were not
+              enough other meals to fill the plan.
+            </p>
+          )}
+          {lockConflicts.length > 0 && (
+            <p>
+              The meals you kept include {new Intl.ListFormat("en-US").format(lockConflicts.map((limit) => limitDescriptions[limit]))}
+              . They stay until you unlock them; shuffling will not add to it.
+            </p>
+          )}
+        </div>
 
         <footer className="mt-10 pb-16 text-center text-xs text-[#765d68]">Recipe Picker v{version}</footer>
       </div>
