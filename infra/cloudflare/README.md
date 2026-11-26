@@ -50,8 +50,7 @@ With `MEALPICKER_DOMAIN` unset, the Worker gets a `workers.dev` address only and
 the AWS site. The preview is behind the same login.
 
 ```sh
-pnpm --dir infra/cloudflare install
-pnpm --dir infra/cloudflare exec sst secret set HouseholdPassword --stage prod < password.txt   # once; then delete password.txt
+pnpm deploy:password password.txt           # once; then delete password.txt
 pnpm deploy:check                           # read-only: account checks, a build, and what a deploy would change
 pnpm deploy:prod                            # the deploy itself
 ```

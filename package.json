@@ -17,6 +17,7 @@
     "api": "node --experimental-strip-types server/local.ts",
     "worker": "node --experimental-strip-types infra/cloudflare/local-worker.ts",
     "hosted": "node --experimental-strip-types tools/hosted.ts",
+    "deploy:password": "node --experimental-strip-types tools/set-password.ts",
     "deploy:check": "node --experimental-strip-types infra/cloudflare/check.ts",
     "deploy:prod": "node --experimental-strip-types infra/cloudflare/deploy.ts"
   },
