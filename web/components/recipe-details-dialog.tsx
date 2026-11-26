@@ -1,15 +1,12 @@
-import { CalendarCheck, ChefHat, ExternalLink, Pencil, Users, X } from "lucide-react";
+import { CalendarCheck, ExternalLink, Pencil, Users, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import type { Recipe } from "@shared/types.ts";
 import { Button } from "@/components/ui/button";
 
 type RecipeDetailsDialogProps = {
   recipe: Recipe;
-  /** When this meal was last actually cooked, such as "Cooked yesterday". */
+  /** When this meal was last on the plan, such as "Cooked yesterday". */
   lastCooked: string;
-  /** False while changes cannot be saved, for example offline. */
-  canRecord: boolean;
-  onCooked: (recipe: Recipe) => void;
   onEdit: (recipe: Recipe) => void;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -27,8 +24,6 @@ const sectionHeadingClass = "text-xs font-bold uppercase tracking-[0.12em] text-
 export function RecipeDetailsDialog({
   recipe,
   lastCooked,
-  canRecord,
-  onCooked,
   onEdit,
   onClose,
   onCloseAutoFocus,
@@ -134,21 +129,11 @@ export function RecipeDetailsDialog({
           <div className="flex flex-col-reverse gap-2 border-t border-[#ead7d2] px-5 py-4 sm:flex-row sm:justify-end sm:px-8">
             <Button
               type="button"
-              variant="outline"
               onClick={() => onEdit(recipe)}
-              className="h-12 rounded-2xl border-[#d7bbb4] bg-white px-5 text-base font-bold text-[#8d4050] hover:bg-[#f7eee8] hover:text-[#753344]"
+              className="h-12 rounded-2xl bg-[#8d4050] px-6 text-base font-bold text-white hover:bg-[#753344]"
             >
               <Pencil aria-hidden="true" />
               Edit
-            </Button>
-            <Button
-              type="button"
-              disabled={!canRecord}
-              onClick={() => onCooked(recipe)}
-              className="h-12 rounded-2xl bg-[#8d4050] px-6 text-base font-bold text-white hover:bg-[#753344]"
-            >
-              <ChefHat aria-hidden="true" />
-              Cooked this
             </Button>
           </div>
         </Dialog.Content>

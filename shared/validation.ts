@@ -1,5 +1,5 @@
-import { calendarDateInTimeZone, isCalendarDate, isTimeZone, isUtcTimestamp } from "./dates.ts";
-import { difficulties, SCHEMA_VERSION, type Store } from "./types.ts";
+import { isCalendarDate, isTimeZone, isUtcTimestamp, weekdayOf } from "./dates.ts";
+import { difficulties, SCHEMA_VERSION, weekdays, type Store } from "./types.ts";
 
 export const LIMITS = {
   id: 100,
@@ -16,7 +16,9 @@ export const LIMITS = {
   notes: 2000,
   cooldownDays: 365,
   recipes: 2000,
-  preparations: 50_000,
+  place: 80,
+  places: 200,
+  weeks: 5000,
 } as const;
 
 export type StoreFailureReason = "not-a-store" | "incompatible-version" | "invalid";
@@ -24,15 +26,6 @@ export type StoreFailureReason = "not-a-store" | "incompatible-version" | "inval
 export type StoreValidation =
   | { ok: true; store: Store }
   | { ok: false; reason: StoreFailureReason; errors: string[] };
-
-export type ValidationOptions = {
-  /**
-   * Current instant, used to reject preparation dates in the household's future. Pass `null`
-   * when reading an already-stored document: a later time zone change must not make saved
-   * history unreadable.
-   */
-  now: Date | null;
-};
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const IMAGE_PATTERN = /^\/(assets|media)\/[A-Za-z0-9][A-Za-z0-9._-]*\.(webp|png|jpe?g)$/;
@@ -52,9 +45,9 @@ const RECIPE_KEYS = [
   "notes",
   "archivedAt",
 ];
-const PREPARATION_KEYS = ["id", "recipeId", "recipeNameAtTime", "preparedOn", "recordedAt", "notes"];
-const SETTINGS_KEYS = ["timeZone", "repeatCooldownDays"];
-const STORE_KEYS = ["schemaVersion", "rev", "settings", "recipes", "preparations"];
+const SETTINGS_KEYS = ["timeZone", "repeatCooldownDays", "usualDinners"];
+const WEEK_KEYS = ["weekOf", "days"];
+const STORE_KEYS = ["schemaVersion", "rev", "settings", "recipes", "places", "weeks"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -165,31 +158,54 @@ function checkRecipe(problems: Problems, path: string, recipe: unknown) {
   }
 }
 
-function checkPreparation(
-  problems: Problems,
-  path: string,
-  preparation: unknown,
-  recipeIds: ReadonlySet<string>,
-  householdToday: string | undefined,
-) {
-  if (!isRecord(preparation)) return problems.add(path, "must be a preparation object.");
-  problems.unknownKeys(path, preparation, PREPARATION_KEYS);
-  problems.text(`${path}.recipeNameAtTime`, preparation.recipeNameAtTime, LIMITS.name);
-  problems.optionalText(`${path}.notes`, preparation.notes, LIMITS.notes);
-
-  if (typeof preparation.recipeId !== "string" || !recipeIds.has(preparation.recipeId)) {
-    problems.add(`${path}.recipeId`, "must refer to a recipe in the catalog.");
+function checkDinner(problems: Problems, path: string, dinner: unknown, recipeIds: ReadonlySet<string>) {
+  if (!isRecord(dinner)) return problems.add(path, "must be a dinner object.");
+  if (dinner.kind === "recipe") {
+    problems.unknownKeys(path, dinner, ["kind", "recipeId"]);
+    if (typeof dinner.recipeId !== "string" || !recipeIds.has(dinner.recipeId)) {
+      problems.add(`${path}.recipeId`, "must refer to a recipe in the catalog.");
+    }
+  } else if (dinner.kind === "out") {
+    problems.unknownKeys(path, dinner, ["kind", "place"]);
+    if (dinner.place !== undefined) problems.text(`${path}.place`, dinner.place, LIMITS.place);
+  } else {
+    problems.add(`${path}.kind`, 'must be "recipe" or "out".');
   }
+}
 
-  if (!isCalendarDate(preparation.preparedOn)) {
-    problems.add(`${path}.preparedOn`, "must be a real calendar date written as YYYY-MM-DD.");
-  } else if (householdToday !== undefined && preparation.preparedOn > householdToday) {
-    problems.add(`${path}.preparedOn`, `must not be after today (${householdToday}).`);
+/** A dinner for some or all of the days Monday to Sunday. */
+function checkDays(problems: Problems, path: string, days: unknown, recipeIds: ReadonlySet<string>) {
+  if (!isRecord(days)) return problems.add(path, "must be an object of dinners by weekday.");
+  for (const [day, dinner] of Object.entries(days)) {
+    if (!weekdays.includes(day as never)) problems.add(`${path}.${day}`, "is not a weekday (mon to sun).");
+    else checkDinner(problems, `${path}.${day}`, dinner, recipeIds);
   }
+}
 
-  if (!isUtcTimestamp(preparation.recordedAt)) {
-    problems.add(`${path}.recordedAt`, "must be a UTC timestamp such as 2026-01-31T18:30:00Z.");
-  }
+function checkWeeks(problems: Problems, weeks: readonly unknown[], recipeIds: ReadonlySet<string>) {
+  const seen = new Set<unknown>();
+  weeks.forEach((week, index) => {
+    const path = `weeks[${index}]`;
+    if (!isRecord(week)) return problems.add(path, "must be a week object.");
+    problems.unknownKeys(path, week, WEEK_KEYS);
+    if (!isCalendarDate(week.weekOf) || weekdayOf(week.weekOf) !== "mon") {
+      problems.add(`${path}.weekOf`, "must be the Monday the week starts on, written as YYYY-MM-DD.");
+    } else if (seen.has(week.weekOf)) {
+      problems.add(`${path}.weekOf`, `repeats the week of ${week.weekOf}.`);
+    }
+    seen.add(week.weekOf);
+    checkDays(problems, `${path}.days`, week.days, recipeIds);
+  });
+}
+
+function checkPlaces(problems: Problems, places: readonly unknown[]) {
+  const seen = new Set<string>();
+  places.forEach((place, index) => {
+    problems.text(`places[${index}]`, place, LIMITS.place);
+    if (typeof place !== "string") return;
+    if (seen.has(place.toLowerCase())) problems.add(`places[${index}]`, `repeats the place "${place}".`);
+    seen.add(place.toLowerCase());
+  });
 }
 
 function checkUniqueIds(problems: Problems, path: string, items: readonly unknown[]) {
@@ -206,7 +222,7 @@ function checkUniqueIds(problems: Problems, path: string, items: readonly unknow
  * Validate untrusted JSON (API bodies, imports, stored documents) as a household store.
  * The input is never modified; TypeScript types alone do not validate JSON.
  */
-export function validateStore(value: unknown, { now }: ValidationOptions): StoreValidation {
+export function validateStore(value: unknown): StoreValidation {
   if (!isRecord(value)) {
     return { ok: false, reason: "not-a-store", errors: ["The data is not a Recipe Picker store document."] };
   }
@@ -227,14 +243,12 @@ export function validateStore(value: unknown, { now }: ValidationOptions): Store
     problems.add("rev", "must be a whole number of zero or more.");
   }
 
-  let householdToday: string | undefined;
   const settings = value.settings;
   if (!isRecord(settings)) {
     problems.add("settings", "is required.");
   } else {
     problems.unknownKeys("settings", settings, SETTINGS_KEYS);
     if (!isTimeZone(settings.timeZone)) problems.add("settings.timeZone", "must be a time zone such as America/Los_Angeles.");
-    else if (now) householdToday = calendarDateInTimeZone(now, settings.timeZone);
 
     const cooldown = settings.repeatCooldownDays;
     if (!Number.isInteger(cooldown) || (cooldown as number) < 0 || (cooldown as number) > LIMITS.cooldownDays) {
@@ -252,15 +266,23 @@ export function validateStore(value: unknown, { now }: ValidationOptions): Store
     value.recipes.forEach((recipe, index) => checkRecipe(problems, `recipes[${index}]`, recipe));
   }
 
-  if (!Array.isArray(value.preparations)) {
-    problems.add("preparations", "must be a list.");
-  } else if (value.preparations.length > LIMITS.preparations) {
-    problems.add("preparations", `must have ${LIMITS.preparations} entries or fewer.`);
+  // Checked after the recipes, which the dinners refer to.
+  if (isRecord(settings)) checkDays(problems, "settings.usualDinners", settings.usualDinners, recipeIds);
+
+  if (!Array.isArray(value.places)) {
+    problems.add("places", "must be a list.");
+  } else if (value.places.length > LIMITS.places) {
+    problems.add("places", `must have ${LIMITS.places} entries or fewer.`);
   } else {
-    checkUniqueIds(problems, "preparations", value.preparations);
-    value.preparations.forEach((preparation, index) =>
-      checkPreparation(problems, `preparations[${index}]`, preparation, recipeIds, householdToday),
-    );
+    checkPlaces(problems, value.places);
+  }
+
+  if (!Array.isArray(value.weeks)) {
+    problems.add("weeks", "must be a list.");
+  } else if (value.weeks.length > LIMITS.weeks) {
+    problems.add("weeks", `must have ${LIMITS.weeks} entries or fewer.`);
+  } else {
+    checkWeeks(problems, value.weeks, recipeIds);
   }
 
   if (problems.errors.length === 0) return { ok: true, store: value as Store };

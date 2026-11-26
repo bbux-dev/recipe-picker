@@ -20,8 +20,6 @@ import {
   type RecipeForm,
 } from "@/lib/recipes";
 
-const NOW = new Date("2026-11-25T02:30:00Z");
-
 const tacos: Recipe = { id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] };
 const curry: Recipe = {
   id: "curry",
@@ -39,17 +37,16 @@ const curry: Recipe = {
 const stew: Recipe = { ...tacos, id: "stew", name: "Stew", cuisine: "Irish", archivedAt: "2026-10-01T00:00:00.000Z" };
 
 const store: Store = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   rev: 3,
-  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: { mon: { kind: "recipe", recipeId: "curry" } } },
   recipes: [tacos, curry, stew],
-  preparations: [
-    { id: "p1", recipeId: "curry", recipeNameAtTime: "Curry", preparedOn: "2026-11-20", recordedAt: "2026-11-21T03:00:00Z" },
-  ],
+  places: [],
+  weeks: [{ weekOf: "2026-11-16", days: { fri: { kind: "recipe", recipeId: "curry" } } }],
 };
 
 const form = (overrides: Partial<RecipeForm> = {}): RecipeForm => ({ ...EMPTY_RECIPE_FORM, name: "Soup", ...overrides });
-const valid = (candidate: Store) => validateStore(candidate, { now: NOW });
+const valid = (candidate: Store) => validateStore(candidate);
 
 describe("the recipe form", () => {
   it("starts a new recipe as an easy meal of various cuisine that needs only a name", () => {
@@ -158,7 +155,8 @@ describe("catalog edits", () => {
     expect(renamed.recipes[1]).toEqual({ ...curry, name: "Green curry", notes: undefined });
     expect("notes" in renamed.recipes[1]).toBe(false);
     expect(renamed.recipes[0]).toBe(tacos);
-    expect(renamed.preparations).toBe(store.preparations);
+    expect(renamed.weeks).toBe(store.weeks);
+    expect(renamed.settings).toBe(store.settings);
     expect(updateRecipe(store, "stew", formFromRecipe(stew)).recipes[2]).toEqual(stew);
     expect(valid(renamed).ok).toBe(true);
   });
@@ -168,7 +166,7 @@ describe("catalog edits", () => {
 
     expect(archived.recipes[1]).toEqual({ ...curry, archivedAt: "2026-11-25T02:30:00.000Z" });
     expect(archivedRecipes(archived).map((recipe) => recipe.name)).toEqual(["Curry", "Stew"]);
-    expect(archived.preparations).toBe(store.preparations);
+    expect(archived.weeks).toBe(store.weeks);
     expect(valid(archived).ok).toBe(true);
     // Archiving again keeps the first date.
     expect(archiveRecipe(archived, "curry", "2027-01-01T00:00:00.000Z").recipes[1].archivedAt).toBe("2026-11-25T02:30:00.000Z");

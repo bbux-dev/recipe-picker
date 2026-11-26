@@ -6,7 +6,7 @@ Recipe data can be managed with the separate local-only app in [`admin/`](admin/
 
 ## Run the current app
 
-The app loads its recipes and cooking history from the household API, so run both. From the repository root:
+The app loads its recipes and weekly dinner plans from the household API, so run both. From the repository root:
 
 ```shell
 pnpm install
@@ -20,10 +20,21 @@ The web dev and preview servers proxy `/api` and `/media` to the API and sign in
 with `HOUSEHOLD_USER`, `HOUSEHOLD_PASSWORD`, `PORT`, `DATA_DIR`, and (for the proxy) `API_URL`. Everything under
 `data/` is ignored by Git: `store.json`, per-revision `backups/`, and uploaded `media/`.
 
-Suggestions use the cooking history. A meal cooked within the household's cooldown (`settings.repeatCooldownDays`
-in the store, 7 by default) is suggested only when nothing else fits the plan, and is then marked **Recent repeat**.
-Locked meals always stay, and count toward the plan's limits: one hard meal, one meal that someone dislikes, and
-no repeated cuisine other than American.
+The app plans one week at a time, Monday to Sunday. From Monday to Friday it opens on the current week; on Saturday
+and Sunday it opens on the coming week. A new week starts with the household's usual dinners (eating out on Friday
+by default; mark any day's dinner with **Every Mon** and so on to make it usual) and suggestions for the other
+nights from Monday to Thursday. Saturday and Sunday stay empty unless a dinner is added. A day is a recipe or eating
+out, optionally at a named place from the household's saved list.
+
+The plan is a draft on the device until **Save this week's plan**; from then on it belongs to the household and a
+change to any day saves at once. There is no separate "cooked" step: a saved dinner counts as eaten once its day
+arrives, and **Dinner history** lists those days. An existing store from before weekly plans is read as the new
+format automatically (restart `pnpm api` after updating).
+
+Suggestions avoid what was planned in the cooldown (`settings.repeatCooldownDays`, 7 by default) before the week
+starts; such a meal is used only when nothing else fits, and is then marked **Recent repeat**. Kept days always stay,
+and every recipe in the week counts toward its limits: one hard meal, one meal that someone dislikes, and no
+repeated cuisine other than American.
 
 This branch is not deployable to the current static AWS hosting: without the API the app shows a load error.
 

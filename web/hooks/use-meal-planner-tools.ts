@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { Recipe as Meal } from "@shared/types.ts";
+import { weekdays, type Weekday } from "@shared/types.ts";
 
 type ModelTool = {
   name: string;
@@ -14,30 +14,33 @@ type ModelContext = {
   registerTool: (tool: ModelTool, options?: { signal?: AbortSignal }) => void | Promise<void>;
 };
 
-type ToolOptions = {
-  plan: Meal[];
-  lockedIds: Set<string>;
-  /** Latest cooked date (`YYYY-MM-DD`) per recipe ID. */
-  lastPrepared: ReadonlyMap<string, string>;
-  /** Suggestions shown despite being cooked recently, because nothing else fit. */
-  repeatIds: ReadonlySet<string>;
-  catalogIds: Set<string>;
-  onShuffle: () => void;
-  onSetLocks: (mealIds: string[]) => void;
+type ToolDay = {
+  day: Weekday;
+  /** `YYYY-MM-DD` in the household calendar. */
+  date: string;
+  dinner: { kind: "recipe"; recipeId: string; name: string } | { kind: "out"; place: string | null } | null;
+  /** Whether a shuffle leaves this day alone. Always false once the week is saved. */
+  locked: boolean;
 };
 
-export function useMealPlannerTools({
-  plan,
-  lockedIds,
-  lastPrepared,
-  repeatIds,
-  catalogIds,
-  onShuffle,
-  onSetLocks,
-}: ToolOptions) {
+type ToolOptions = {
+  /** The Monday of the week on screen. */
+  weekOf: string;
+  /** False while the week is still a draft on this device. */
+  saved: boolean;
+  days: ToolDay[];
+  onShuffle: () => void;
+  onSetLocks: (days: Weekday[]) => void;
+};
+
+export function useMealPlannerTools({ weekOf, saved, days, onShuffle, onSetLocks }: ToolOptions) {
+  // The days are rebuilt on every render; their content decides when tools are registered again.
+  const snapshot = JSON.stringify(days);
+
   useEffect(() => {
     const context = (document as Document & { modelContext?: ModelContext }).modelContext;
     if (!context?.registerTool) return;
+    const current = JSON.parse(snapshot) as ToolDay[];
 
     const lifecycle = new AbortController();
     const options = { signal: lifecycle.signal };
@@ -53,58 +56,48 @@ export function useMealPlannerTools({
       name: "get_meal_plan",
       title: "Get meal plan",
       description:
-        "Read the current dinner suggestions (up to four), which ones are locked, when each was last cooked, and whether it is a recent repeat shown only because nothing else fit.",
+        "Read the dinner plan for the week on screen: each day from Monday to Sunday with its recipe or eating-out place, whether the week has been saved for the household, and which days are locked against shuffling.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, untrustedContentHint: false },
-      execute: () => ({
-        meals: plan.map((meal) => ({
-          id: meal.id,
-          name: meal.name,
-          locked: lockedIds.has(meal.id),
-          lastCookedOn: lastPrepared.get(meal.id) ?? null,
-          recentRepeat: repeatIds.has(meal.id),
-        })),
-      }),
+      execute: () => ({ weekOf, saved, days: current }),
     });
 
     register({
       name: "shuffle_unlocked_meals",
       title: "Shuffle unlocked meals",
       description:
-        "Replace the unlocked dinner suggestions while keeping locked meals in place. Meals not cooked recently are preferred. This never records a meal as cooked.",
+        "Replace the unlocked recipe suggestions in an unsaved week while keeping locked days in place. Meals not cooked recently are preferred. This does not save the plan.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: false, untrustedContentHint: false },
       execute: () => {
+        if (saved) throw new Error("This week's plan is already saved. Change its days individually.");
         onShuffle();
-        return { status: "shuffled", lockedCount: lockedIds.size };
+        return { status: "shuffled", lockedDays: current.filter((day) => day.locked).map((day) => day.day) };
       },
     });
 
     register({
       name: "set_meal_locks",
       title: "Set meal locks",
-      description: "Lock the supplied meals in the current plan and unlock all other meals.",
+      description: "In an unsaved week, lock the supplied days (mon to sun) against shuffling and unlock all other days.",
       inputSchema: {
         type: "object",
-        properties: { mealIds: { type: "array", items: { type: "string" }, uniqueItems: true } },
-        required: ["mealIds"],
+        properties: { days: { type: "array", items: { type: "string", enum: [...weekdays] }, uniqueItems: true } },
+        required: ["days"],
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false, untrustedContentHint: false },
       execute: (input) => {
-        const mealIds = (input as { mealIds?: unknown }).mealIds;
-        if (!Array.isArray(mealIds) || mealIds.some((id) => typeof id !== "string" || !catalogIds.has(id))) {
-          throw new Error("mealIds must contain valid meal IDs.");
+        const locked = (input as { days?: unknown }).days;
+        if (!Array.isArray(locked) || locked.some((day) => !weekdays.includes(day as Weekday))) {
+          throw new Error("days must contain weekdays from mon to sun.");
         }
-        const visibleIds = new Set(plan.map((meal) => meal.id));
-        if (mealIds.some((id) => !visibleIds.has(id))) {
-          throw new Error("Only meals in the current plan can be locked.");
-        }
-        onSetLocks(mealIds);
-        return { status: "updated", lockedMealIds: mealIds };
+        if (saved) throw new Error("This week's plan is already saved, so there is nothing to lock.");
+        onSetLocks(locked as Weekday[]);
+        return { status: "updated", lockedDays: locked };
       },
     });
 
     return () => lifecycle.abort();
-  }, [catalogIds, lastPrepared, lockedIds, onSetLocks, onShuffle, plan, repeatIds]);
+  }, [onSetLocks, onShuffle, saved, snapshot, weekOf]);
 }

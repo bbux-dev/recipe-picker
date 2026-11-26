@@ -2,7 +2,12 @@ export const difficulties = ["easy", "medium", "hard"] as const;
 
 export type Difficulty = (typeof difficulties)[number];
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+/** Days of a planning week, which always starts on Monday. */
+export const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+
+export type Weekday = (typeof weekdays)[number];
 
 /** A catalog entry. `id` is opaque: never recompute it from the name. */
 export type Recipe = {
@@ -23,24 +28,28 @@ export type Recipe = {
   archivedAt?: string;
 };
 
-/** One actual cooking occurrence. Several may share a recipe and date. */
-export type Preparation = {
-  /** Operation ID, reused when a save is retried. */
-  id: string;
-  recipeId: string;
-  /** Label preserved after the recipe is renamed. */
-  recipeNameAtTime: string;
-  /** Household calendar date, `YYYY-MM-DD`. Not a UTC instant. */
-  preparedOn: string;
-  /** UTC timestamp. */
-  recordedAt: string;
-  notes?: string;
+/** What the household has for dinner on one day: a recipe from the catalog, or eating out. */
+export type Dinner =
+  | { kind: "recipe"; recipeId: string }
+  /** `place` is free text such as "Andy's Sushi"; it may be left out until it is known. */
+  | { kind: "out"; place?: string };
+
+/**
+ * One week's dinner plan. A planned dinner is taken as eaten once its day arrives, so past
+ * weeks are the household's history. A day without an entry has nothing planned.
+ */
+export type Week = {
+  /** The Monday the week starts on, `YYYY-MM-DD` in the household calendar. */
+  weekOf: string;
+  days: Partial<Record<Weekday, Dinner>>;
 };
 
 export type HouseholdSettings = {
   /** IANA time zone that defines the household calendar. */
   timeZone: string;
   repeatCooldownDays: number;
+  /** Dinners a new week starts with, such as the same recipe every Monday or eating out on Friday. */
+  usualDinners: Partial<Record<Weekday, Dinner>>;
 };
 
 export type Store = {
@@ -49,10 +58,14 @@ export type Store = {
   rev: number;
   settings: HouseholdSettings;
   recipes: Recipe[];
-  preparations: Preparation[];
+  /** Names of places the household eats out at, offered when planning a dinner out. */
+  places: string[];
+  /** At most one entry per week, in any order. */
+  weeks: Week[];
 };
 
 export const DEFAULT_SETTINGS: HouseholdSettings = {
   timeZone: "America/Los_Angeles",
   repeatCooldownDays: 7,
+  usualDinners: { fri: { kind: "out" } },
 };

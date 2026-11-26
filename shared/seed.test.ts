@@ -4,35 +4,35 @@ import { describe, expect, it } from "vitest";
 import { convertLegacyCatalog, legacyRecipeId } from "./seed.ts";
 import { validateStore } from "./validation.ts";
 
-const now = new Date("2026-11-25T02:30:00Z");
-
 const catalogPath = fileURLToPath(new URL("../web/data/meals.json", import.meta.url));
 const publicPath = fileURLToPath(new URL("../web/public", import.meta.url));
 const catalog = JSON.parse(readFileSync(catalogPath, "utf8")) as Record<string, unknown>[];
 const imageExists = (path: string) => existsSync(`${publicPath}${path}`);
 
 function convert(value: unknown, exists?: (path: string) => boolean) {
-  const result = convertLegacyCatalog(value, { now, imageExists: exists });
+  const result = convertLegacyCatalog(value, { imageExists: exists });
   if (!result.ok) throw new Error(result.errors.join("\n"));
   return result.store;
 }
 
 function errorsFor(value: unknown, exists?: (path: string) => boolean) {
-  const result = convertLegacyCatalog(value, { now, imageExists: exists });
+  const result = convertLegacyCatalog(value, { imageExists: exists });
   return result.ok ? [] : result.errors;
 }
 
 describe("convertLegacyCatalog with the shipped catalog", () => {
   const store = convert(catalog, imageExists);
 
-  it("converts every recipe in order with an empty history and default settings", () => {
+  it("converts every recipe in order with no planned weeks and the default settings", () => {
     expect(store.recipes.map((recipe) => recipe.name)).toEqual(catalog.map((meal) => meal.name));
     expect(store.recipes).toHaveLength(44);
-    expect(store.preparations).toEqual([]);
+    expect(store.weeks).toEqual([]);
+    expect(store.places).toEqual([]);
     expect(store).toMatchObject({
-      schemaVersion: 1,
+      schemaVersion: 2,
       rev: 0,
-      settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+      // Friday starts as a dinner out; a household sets its other usual dinners in the app.
+      settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: { fri: { kind: "out" } } },
     });
   });
 
@@ -63,13 +63,14 @@ describe("convertLegacyCatalog with the shipped catalog", () => {
     expect(ids).toContain("mash-potato-tacos");
   });
 
-  it("is repeatable and independent of when it runs", () => {
-    const later = convertLegacyCatalog(catalog, { now: new Date("2031-01-01T00:00:00Z"), imageExists });
+  it("is repeatable, and each result has its own settings object", () => {
+    const later = convertLegacyCatalog(catalog, { imageExists });
+    expect(later.ok && later.store.settings.usualDinners).not.toBe(store.settings.usualDinners);
     expect(JSON.stringify(later.ok && later.store)).toBe(JSON.stringify(store));
   });
 
   it("produces a document the store validator accepts", () => {
-    expect(validateStore(JSON.parse(JSON.stringify(store)), { now }).ok).toBe(true);
+    expect(validateStore(JSON.parse(JSON.stringify(store))).ok).toBe(true);
   });
 });
 
@@ -108,18 +109,10 @@ describe("convertLegacyCatalog", () => {
     const renamed = {
       ...store,
       recipes: [{ ...store.recipes[0], name: "Street Tacos" }],
-      preparations: [
-        {
-          id: "p1",
-          recipeId: store.recipes[0].id,
-          recipeNameAtTime: "Tacos",
-          preparedOn: "2026-11-20",
-          recordedAt: "2026-11-21T02:00:00Z",
-        },
-      ],
+      weeks: [{ weekOf: "2026-11-16", days: { fri: { kind: "recipe", recipeId: store.recipes[0].id } } }],
     };
 
-    const result = validateStore(renamed, { now });
+    const result = validateStore(renamed);
 
     expect(result.ok && result.store.recipes[0]).toMatchObject({ id: "tacos", name: "Street Tacos" });
   });

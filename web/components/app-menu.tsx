@@ -1,10 +1,11 @@
 import { useCallback, useState, type RefObject } from "react";
-import { BookOpen, Download, Eraser, History, Menu, Plus } from "lucide-react";
+import { BookOpen, Download, Eraser, History, Menu, Plus, Store as StoreIcon } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import type { Recipe } from "@shared/types.ts";
 import { CatalogDialog } from "@/components/catalog-dialog";
 import { ClearDeviceDialog } from "@/components/clear-device-dialog";
 import { HistoryDialog } from "@/components/history-dialog";
+import { PlacesDialog } from "@/components/places-dialog";
 import { Button } from "@/components/ui/button";
 
 type AppMenuProps = {
@@ -12,11 +13,13 @@ type AppMenuProps = {
   archived: Recipe[];
   /** The menu button, where focus returns when a dialog opened from the menu closes. */
   menuButton: RefObject<HTMLButtonElement | null>;
-  lastPrepared: ReadonlyMap<string, string>;
-  preparationCount: number;
+  lastCooked: ReadonlyMap<string, string>;
+  historyCount: number;
+  placeCount: number;
   today: string;
-  canRecord: boolean;
-  onCooked: (recipe: Recipe) => void;
+  canSave: boolean;
+  /** Shows a week on the planning screen. */
+  onOpenWeek: (weekOf: string) => void;
   onView: (recipe: Recipe) => void;
   onEdit: (recipe: Recipe) => void;
   onAdd: () => void;
@@ -36,11 +39,12 @@ export function AppMenu({
   recipes,
   archived,
   menuButton,
-  lastPrepared,
-  preparationCount,
+  lastCooked,
+  historyCount,
+  placeCount,
   today,
-  canRecord,
-  onCooked,
+  canSave,
+  onOpenWeek,
   onView,
   onEdit,
   onAdd,
@@ -49,7 +53,7 @@ export function AppMenu({
   onExport,
   onClearDevice,
 }: AppMenuProps) {
-  const [openDialog, setOpenDialog] = useState<"catalog" | "history" | "clear" | null>(null);
+  const [openDialog, setOpenDialog] = useState<"catalog" | "history" | "places" | "clear" | null>(null);
 
   // The dialogs open from menu items that no longer exist once the menu closes, so send focus
   // back to the menu button when a dialog is dismissed.
@@ -86,7 +90,7 @@ export function AppMenu({
             sideOffset={8}
             className="z-40 min-w-56 rounded-2xl border border-[#dbc2bc] bg-[#fffaf6] p-2 text-[#321827] shadow-[0_20px_55px_-22px_rgba(50,24,39,0.55)]"
           >
-            <DropdownMenu.Label className={labelClass}>Recipes</DropdownMenu.Label>
+            <DropdownMenu.Label className={labelClass}>Dinners</DropdownMenu.Label>
             <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("catalog")}>
               <BookOpen aria-hidden="true" className="size-4" />
               <span className="flex-1">View All</span>
@@ -98,8 +102,13 @@ export function AppMenu({
             </DropdownMenu.Item>
             <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("history")}>
               <History aria-hidden="true" className="size-4" />
-              <span className="flex-1">Cooking history</span>
-              <span className={countClass}>{preparationCount}</span>
+              <span className="flex-1">Dinner history</span>
+              <span className={countClass}>{historyCount}</span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("places")}>
+              <StoreIcon aria-hidden="true" className="size-4" />
+              <span className="flex-1">Places we eat out</span>
+              <span className={countClass}>{placeCount}</span>
             </DropdownMenu.Item>
             <DropdownMenu.Separator className="mx-2 my-2 h-px bg-[#ead7d2]" />
             <DropdownMenu.Label className={labelClass}>Data</DropdownMenu.Label>
@@ -121,10 +130,9 @@ export function AppMenu({
         onCloseAutoFocus={returnFocus}
         recipes={recipes}
         archived={archived}
-        lastPrepared={lastPrepared}
+        lastCooked={lastCooked}
         today={today}
-        canRecord={canRecord}
-        onCooked={onCooked}
+        canSave={canSave}
         onView={onView}
         onEdit={onEdit}
         onAdd={onAdd}
@@ -135,7 +143,12 @@ export function AppMenu({
         onOpenChange={closeDialog}
         onCloseAutoFocus={returnFocus}
         today={today}
+        onOpenWeek={(weekOf) => {
+          setOpenDialog(null);
+          onOpenWeek(weekOf);
+        }}
       />
+      <PlacesDialog open={openDialog === "places"} onOpenChange={closeDialog} onCloseAutoFocus={returnFocus} />
       <ClearDeviceDialog
         open={openDialog === "clear"}
         hasUnsavedChanges={hasUnsavedChanges}

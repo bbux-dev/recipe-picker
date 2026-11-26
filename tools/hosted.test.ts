@@ -14,14 +14,15 @@ import { exportHousehold, importHousehold, OperatorError, restoreHousehold, veri
 const LOGIN = { user: "cooks", password: "s3cret sauce" };
 
 const household = (overrides: Partial<Store> = {}): Store => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   rev: 0,
-  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: {} },
   recipes: [
     { id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] },
     { id: "pasta", name: "Pasta", cuisine: "Italian", difficulty: "easy", dislikedBy: [] },
   ],
-  preparations: [],
+  places: [],
+  weeks: [],
   ...overrides,
 });
 
@@ -69,7 +70,7 @@ afterEach(async () => {
 
 describe("import", () => {
   it("creates the household in an empty deployment and reports what is stored", async () => {
-    expect(await importHousehold(target, household({ rev: 12 }))).toEqual({ rev: 1, recipes: 2, preparations: 0 });
+    expect(await importHousehold(target, household({ rev: 12 }))).toEqual({ rev: 1, recipes: 2, weeks: 0 });
     expect(await read(target)).toEqual(household({ rev: 1 }));
   });
 
@@ -98,7 +99,7 @@ describe("export", () => {
 
     const result = await exportHousehold(target, out);
 
-    expect(result).toEqual({ rev: 2, recipes: 2, preparations: 0, photos: 1, missing: [] });
+    expect(result).toEqual({ rev: 2, recipes: 2, weeks: 0, photos: 1, missing: [] });
     expect(JSON.parse(await readFile(join(out, "store.json"), "utf8"))).toEqual(await read(target));
     expect(await readdir(join(out, "media"))).toEqual([photo.slice("/media/".length)]);
     expect(new Uint8Array(await readFile(join(out, photo.slice(1))))).toEqual(webp(7));
@@ -217,7 +218,7 @@ describe("verify", () => {
 
     const checks = await verifyDeployment(workerTarget, dist);
     expect(failures(checks)).toEqual([]);
-    expect(checks.map((check) => check.label)).toContain("household loads: revision 1, 2 recipes, 0 cooking records");
+    expect(checks.map((check) => check.label)).toContain("household loads: revision 1, 2 recipes, 0 planned weeks");
     expect(checks.map((check) => check.label)).toContain("all 2 recipe photos are served");
 
     const current = await read(workerTarget);

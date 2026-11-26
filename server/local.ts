@@ -13,11 +13,10 @@ export type LocalServerOptions = {
   dataDirectory: string;
   user: string;
   password: string;
-  now?: () => Date;
 };
 
-export function createLocalServer({ dataDirectory, user, password, now }: LocalServerOptions) {
-  const handle = createHandler({ ...createFileStorage(dataDirectory), user, password, now });
+export function createLocalServer({ dataDirectory, user, password }: LocalServerOptions) {
+  const handle = createHandler({ ...createFileStorage(dataDirectory), user, password });
 
   return http.createServer(async (incoming, outgoing) => {
     try {

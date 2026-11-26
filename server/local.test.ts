@@ -12,11 +12,12 @@ const WRITE = { Authorization: AUTH, "X-Requested-With": "recipe-picker" };
 
 function household(overrides: Partial<Store> = {}): Store {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     rev: 0,
-    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: {} },
     recipes: [{ id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] }],
-    preparations: [],
+    places: [],
+    weeks: [],
     ...overrides,
   };
 }
@@ -39,7 +40,6 @@ async function start() {
     dataDirectory: directory,
     user: "household",
     password: "secret",
-    now: () => new Date("2026-11-25T02:30:00Z"),
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   close = () => new Promise((resolve) => server.close(() => resolve()));
@@ -108,22 +108,20 @@ describe("local server over HTTP", () => {
     const created = await fetch(`${url}/api/store`, { method: "PUT", headers: WRITE, body: JSON.stringify(household()) });
     expect(await created.json()).toEqual({ rev: 1 });
 
-    const cooked = household({
+    const planned = household({
       rev: 1,
-      preparations: [
-        { id: "p1", recipeId: "tacos", recipeNameAtTime: "Tacos", preparedOn: "2026-11-24", recordedAt: "2026-11-25T02:30:00Z" },
-      ],
+      weeks: [{ weekOf: "2026-11-23", days: { tue: { kind: "recipe", recipeId: "tacos" }, fri: { kind: "out", place: "Andy's Sushi" } } }],
     });
-    const saved = await fetch(`${url}/api/store`, { method: "PUT", headers: WRITE, body: JSON.stringify(cooked) });
+    const saved = await fetch(`${url}/api/store`, { method: "PUT", headers: WRITE, body: JSON.stringify(planned) });
     expect(await saved.json()).toEqual({ rev: 2 });
 
-    const stale = await fetch(`${url}/api/store`, { method: "PUT", headers: WRITE, body: JSON.stringify(cooked) });
+    const stale = await fetch(`${url}/api/store`, { method: "PUT", headers: WRITE, body: JSON.stringify(planned) });
     expect(stale.status).toBe(409);
 
     await close!();
     url = await start();
     const reloaded = await fetch(`${url}/api/store`, { headers: { Authorization: AUTH } });
-    expect(await reloaded.json()).toEqual({ ...cooked, rev: 2 });
+    expect(await reloaded.json()).toEqual({ ...planned, rev: 2 });
     expect(await readdir(join(directory, "backups"))).toEqual(["rev-00000001.json"]);
   });
 

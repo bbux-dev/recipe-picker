@@ -1,7 +1,7 @@
 // @vitest-environment node
 // These tests run the client against the real API handler, so they exercise the actual protocol.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Preparation, Store } from "@shared/types.ts";
+import type { Store } from "@shared/types.ts";
 import { createMemoryStorage, type MemoryStorage } from "../../server/memory-storage.ts";
 import { createDraftStorage, createSnapshotStorage, DRAFT_STORAGE_KEY } from "./draft-storage";
 import { createStoreClient, MESSAGES } from "./store-client";
@@ -11,33 +11,21 @@ const now = () => new Date("2026-11-25T02:30:00Z"); // 2026-11-24 in Los Angeles
 
 function household(overrides: Partial<Store> = {}): Store {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     rev: 4,
-    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: {} },
     recipes: [{ id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] }],
-    preparations: [],
+    places: [],
+    weeks: [],
     ...overrides,
   };
 }
 
-function cooked(id: string, overrides: Partial<Preparation> = {}): Preparation {
-  return {
-    id,
-    recipeId: "tacos",
-    recipeNameAtTime: "Tacos",
-    preparedOn: "2026-11-24",
-    recordedAt: "2026-11-25T02:30:00Z",
-    ...overrides,
-  };
-}
-
-const cook = (id: string, overrides?: Partial<Preparation>) => (store: Store) => ({
-  ...store,
-  preparations: [...store.preparations, cooked(id, overrides)],
-});
+// An edit that is easy to tell apart: it adds a place to eat out, named by `id`.
+const cook = (id: string) => (store: Store) => ({ ...store, places: [...store.places, id] });
 
 async function device(storage: MemoryStorage, options: { local?: ReturnType<typeof memoryLocalStorage>; clientNow?: () => Date; offline?: boolean } = {}) {
-  const connection = connect(storage, now);
+  const connection = connect(storage);
   const client = createStoreClient({
     fetcher: connection.fetcher,
     now: options.clientNow ?? now,
@@ -49,7 +37,7 @@ async function device(storage: MemoryStorage, options: { local?: ReturnType<type
   return { client, connection };
 }
 
-const ids = (store: Store | null | undefined) => store?.preparations.map((entry) => entry.id);
+const ids = (store: Store | null | undefined) => store?.places;
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -69,7 +57,7 @@ describe("loading", () => {
     const empty = await device(createMemoryStorage(null));
     expect(empty.client.getState()).toMatchObject({ phase: "uninitialized", store: null });
 
-    const connection = connect(createMemoryStorage(household()), now);
+    const connection = connect(createMemoryStorage(household()));
     connection.failNext("offline");
     const offline = createStoreClient({ fetcher: connection.fetcher, now });
     await offline.load();
@@ -85,7 +73,7 @@ describe("loading", () => {
 
   it("does not treat a document it cannot understand as an empty household", async () => {
     const client = createStoreClient({
-      fetcher: async () => Response.json({ ...household(), schemaVersion: 2 }),
+      fetcher: async () => Response.json({ ...household(), schemaVersion: 3 }),
       now,
     });
 
@@ -95,7 +83,7 @@ describe("loading", () => {
   });
 
   it("refuses edits before the household has loaded", async () => {
-    const client = createStoreClient({ fetcher: connect(createMemoryStorage(household()), now).fetcher, now });
+    const client = createStoreClient({ fetcher: connect(createMemoryStorage(household())).fetcher, now });
 
     expect(await client.update(cook("p1"))).toMatchObject({ ok: false, reason: "not-ready" });
   });
@@ -145,14 +133,19 @@ describe("saving", () => {
   it("rejects an invalid edit without changing the draft or contacting the server", async () => {
     const { client, connection } = await device(createMemoryStorage(household()));
 
-    const result = await client.update(cook("p1", { recipeId: "pasta", preparedOn: "2026-11-25" }));
+    const result = await client.update((store) => ({
+      ...store,
+      places: ["Andy's Sushi", "Andy's Sushi"],
+      weeks: [{ weekOf: "2026-11-24", days: { mon: { kind: "recipe", recipeId: "pasta" } } }],
+    }));
 
     expect(result).toEqual({
       ok: false,
       reason: "invalid",
       errors: [
-        "preparations[0].recipeId: must refer to a recipe in the catalog.",
-        "preparations[0].preparedOn: must not be after today (2026-11-24).",
+        'places[1]: repeats the place "Andy\'s Sushi".',
+        "weeks[0].weekOf: must be the Monday the week starts on, written as YYYY-MM-DD.",
+        "weeks[0].days.mon.recipeId: must refer to a recipe in the catalog.",
       ],
     });
     expect(client.getState()).toMatchObject({ store: household(), save: "saved" });
@@ -169,24 +162,26 @@ describe("saving", () => {
   });
 
   it("keeps the draft and explains when the server refuses a change", async () => {
-    // This device's clock is a day ahead, so the server sees its "today" as the future.
+    // A server running stricter rules than this copy of the app turns the save down.
     const storage = createMemoryStorage(household());
-    const { client } = await device(storage, { clientNow: () => new Date("2026-11-26T02:30:00Z") });
-
-    const result = await client.update(cook("p1", { preparedOn: "2026-11-25" }));
-
-    expect(result).toEqual({
-      ok: false,
-      reason: "unsaved",
-      errors: ["preparations[0].preparedOn: must not be after today (2026-11-24)."],
+    const connection = connect(storage);
+    const client = createStoreClient({
+      now,
+      fetcher: async (input, init) =>
+        init?.method === "PUT"
+          ? Response.json({ code: "invalid", error: "The household data is not valid.", details: ["places[0]: is not allowed."] }, { status: 400 })
+          : connection.fetcher(input, init),
     });
+    await client.load();
+
+    const result = await client.update(cook("p1"));
+
+    expect(result).toEqual({ ok: false, reason: "unsaved", errors: ["places[0]: is not allowed."] });
     expect(client.getState()).toMatchObject({ save: "unsaved", message: expect.stringContaining("Not saved") });
     expect(ids(client.getState().store)).toEqual(["p1"]);
     expect(ids(storage.current())).toEqual([]);
   });
-});
 
-describe("two devices", () => {
   it("never lets a stale tab overwrite newer data, and keeps its edits for the person to decide", async () => {
     const storage = createMemoryStorage(household());
     const kitchen = await device(storage);
@@ -498,7 +493,7 @@ describe("offline", () => {
 
     const local = memoryLocalStorage();
     await device(storage, { local });
-    const connection = connect(storage, now);
+    const connection = connect(storage);
     connection.failNext("signed-out");
     const signedOut = createStoreClient({ fetcher: connection.fetcher, now, snapshot: createSnapshotStorage(local) });
     await signedOut.load();
@@ -544,7 +539,7 @@ describe("clearing this device", () => {
   });
 
   it("loads the household again on request", async () => {
-    const storage = createMemoryStorage(household({ preparations: [cooked("p1")] }));
+    const storage = createMemoryStorage(household({ places: ["p1"] }));
     const local = memoryLocalStorage();
     const { client } = await device(storage, { local });
     client.forgetDevice();

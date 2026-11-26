@@ -1,14 +1,19 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Store } from "@shared/types.ts";
 import { createMemoryStorage, type MemoryStorage } from "../../server/memory-storage.ts";
 import { App } from "@/components/app";
-import { cooked, createDevice, household, recipe, RECIPES, showPlan } from "@/test/household";
+import { createDevice, household, recipe, RECIPES, showDraft, week } from "@/test/household";
 import { memoryLocalStorage } from "@/test/support";
 
 // 6:30 pm on Tuesday 2026-11-24 in Los Angeles; already the 25th in UTC.
 const NOW = new Date("2026-11-25T02:30:00Z");
-const PLAN = ["tacos", "pasta", "ramen", "curry"];
+// The week being planned on that Tuesday starts on Monday the 23rd.
+const WEEK = "2026-11-23";
+const PLAN = { mon: "tacos", tue: "pasta", wed: "ramen", thu: "curry" };
+const PLAN_DAYS = week(WEEK, PLAN).days;
+const DRAFT_KEY = "recipe-picker-plan-v2";
 
 function open(storage: MemoryStorage, local?: ReturnType<typeof memoryLocalStorage>) {
   const device = createDevice(storage, local);
@@ -16,20 +21,36 @@ function open(storage: MemoryStorage, local?: ReturnType<typeof memoryLocalStora
   return { ...device, ...view, user: userEvent.setup() };
 }
 
-// `hidden` so cards can still be inspected while a dialog covers the planner.
-const card = (name: string) => screen.getByRole("heading", { level: 2, name, hidden: true }).closest("article")!;
-const saved = (storage: MemoryStorage) => storage.current()!.preparations;
+type User = ReturnType<typeof userEvent.setup>;
 
-async function openMenuItem(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+// `hidden` so cards can still be inspected while a dialog covers the planner.
+const day = (name: string) => screen.getByRole("article", { name, hidden: true });
+const dinnerOn = (name: string) => within(day(name)).queryByRole("heading", { level: 2, hidden: true })?.textContent ?? null;
+const weekShown = () => ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map(dinnerOn);
+const savedWeeks = (storage: MemoryStorage) => storage.current()!.weeks;
+const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+const ready = () => screen.findByRole("region", { name: "Dinner plan for the week" });
+
+function withUsual(usualDinners: Store["settings"]["usualDinners"], overrides: Partial<Store> = {}) {
+  return household({ settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners }, ...overrides });
+}
+
+async function openMenuItem(user: User, name: RegExp) {
   await user.click(screen.getByRole("button", { name: "Open menu" }));
   await user.click(screen.getByRole("menuitem", { name }));
+}
+
+/** Open the choices for a day, whether it has a dinner yet or not. */
+async function choose(user: User, name: string) {
+  await user.click(within(day(name)).getByRole("button", { name: new RegExp(`^(Change|Choose) dinner for ${name}$`) }));
+  return screen.getByRole("dialog", { name: `${name} dinner` });
 }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   window.localStorage.clear();
-  showPlan(PLAN);
+  showDraft(WEEK, PLAN);
 });
 afterEach(() => {
   cleanup();
@@ -38,25 +59,51 @@ afterEach(() => {
 });
 
 describe("starting up", () => {
-  it("shows the household's suggestions once loaded, with when each was last cooked", async () => {
-    const storage = createMemoryStorage(
-      household({ preparations: [cooked("p1", "tacos", "2026-11-23"), cooked("p2", "tacos", "2026-11-10")] }),
-    );
+  it("shows the week's days with their dates, and when each recipe was last cooked", async () => {
+    const storage = createMemoryStorage(household({ weeks: [week("2026-11-16", { thu: "tacos", fri: "pasta" })] }));
     open(storage);
 
     expect(screen.getByRole("status").textContent).toContain("Loading");
-    expect(await screen.findAllByRole("heading", { level: 2 })).toHaveLength(4);
-    expect(within(card("Tacos")).getByText("Cooked yesterday")).toBeTruthy();
-    expect(within(card("Pasta")).getByText("Not cooked yet")).toBeTruthy();
+    await ready();
+    expect(weekShown()).toEqual(["Tacos", "Pasta", "Ramen", "Curry", null, null, null]);
+    expect(screen.getByText(/This week · Nov 23 – Nov 29/)).toBeTruthy();
+    expect(day("Monday").textContent).toContain("Nov 23");
+    expect(day("Tuesday").textContent).toContain("Today");
+    expect(within(day("Monday")).getByText("Cooked 5 days ago")).toBeTruthy();
+    expect(within(day("Wednesday")).getByText("Not cooked yet")).toBeTruthy();
+    expect(screen.getByText(/Not saved yet/)).toBeTruthy();
   });
 
-  it("suggests four meals from the household catalog when nothing is cached", async () => {
+  it("starts a new week with the usual dinners and suggestions for the other weeknights", async () => {
     window.localStorage.clear();
-    open(createMemoryStorage(household()));
+    const salmon = recipe("salmon", "Salmon with Veggie", "American");
+    open(createMemoryStorage(withUsual({ mon: { kind: "recipe", recipeId: "salmon" }, fri: { kind: "out" } }, { recipes: [...RECIPES, salmon] })));
+    await ready();
 
-    const names = (await screen.findAllByRole("heading", { level: 2 })).map((heading) => heading.textContent);
-    expect(new Set(names).size).toBe(4);
-    expect(names.every((name) => RECIPES.some((entry) => entry.name === name))).toBe(true);
+    const shown = weekShown();
+    expect(shown[0]).toBe("Salmon with Veggie");
+    expect(shown[4]).toBe("Eat out");
+    expect(shown.slice(5)).toEqual([null, null]);
+    const suggested = shown.slice(1, 4);
+    expect(new Set(suggested).size).toBe(3);
+    expect(suggested.every((name) => RECIPES.some((entry) => entry.name === name))).toBe(true);
+    // The usual dinners are kept through a shuffle, and marked as every week's.
+    expect(within(day("Monday")).getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
+    expect(within(day("Monday")).getByRole("button", { name: "Every Monday" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(day("Friday")).getByRole("button", { name: "Every Friday" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(day("Tuesday")).getByRole("button", { name: "Every Tuesday" }).getAttribute("aria-pressed")).toBe("false");
+    expect(within(day("Saturday")).getByText("Nothing planned.")).toBeTruthy();
+  });
+
+  it("plans the coming week when opened on a Saturday or Sunday", async () => {
+    window.localStorage.clear();
+    vi.setSystemTime(new Date("2026-11-28T18:00:00Z")); // Saturday morning in Los Angeles
+    open(createMemoryStorage(household()));
+    await ready();
+
+    expect(screen.getByText(/Next week · Nov 30 – Dec 6/)).toBeTruthy();
+    expect(day("Monday").textContent).toContain("Nov 30");
+    expect(weekShown().slice(0, 4).every(Boolean)).toBe(true);
   });
 
   it("explains a household that has not been set up, without creating one", async () => {
@@ -77,395 +124,472 @@ describe("starting up", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Couldn't load");
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
-    expect(await screen.findAllByRole("heading", { level: 2 })).toHaveLength(4);
+    await ready();
+    expect(weekShown().slice(0, 4)).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
   });
 });
 
-describe("recording a cooked meal", () => {
-  it("saves today's date by default and shows it on the card only after the server confirms", async () => {
+describe("planning the week", () => {
+  it("saves nothing while suggestions are viewed, kept, and shuffled", async () => {
     const storage = createMemoryStorage(household());
     const { user, connection } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
 
-    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    const dialog = screen.getByRole("dialog", { name: "Cooked this" });
-    expect(within(dialog).getByText("Tacos")).toBeTruthy();
-    expect((within(dialog).getByLabelText("Date cooked") as HTMLInputElement).value).toBe("2026-11-24");
+    await user.click(within(day("Monday")).getByRole("checkbox"));
+    await user.click(button("Shuffle unlocked meals"));
+    await user.click(button("Tacos"));
+    await user.click(screen.getByRole("button", { name: "Close recipe" }));
 
-    const release = connection.hold();
-    await user.click(within(dialog).getByRole("button", { name: "Save to history" }));
-    expect((within(dialog).getByRole("button", { name: "Saving…" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(saved(storage)).toEqual([]);
-    release();
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(saved(storage)).toEqual([
-      {
-        id: expect.stringMatching(/^[0-9a-f-]{36}$/),
-        recipeId: "tacos",
-        recipeNameAtTime: "Tacos",
-        preparedOn: "2026-11-24",
-        recordedAt: "2026-11-25T02:30:00.000Z",
-      },
-    ]);
-    expect(within(card("Tacos")).getByText("Cooked today")).toBeTruthy();
-    expect(await screen.findByText("Saved")).toBeTruthy();
-    // The suggestion stays where it was.
-    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
-      "Tacos",
-      "Pasta",
-      "Ramen",
-      "Curry",
-    ]);
+    expect(connection.puts()).toBe(0);
+    expect(storage.current()).toEqual(household());
+    expect(screen.queryByRole("button", { name: /Cooked this/ })).toBeNull();
   });
 
-  it("records an earlier date with notes", async () => {
+  it("keeps the days marked to keep through a shuffle and replaces the others", async () => {
+    // Enough recipes that both unlocked nights can change.
+    const recipes = [...RECIPES, recipe("burgers", "Burgers", "American"), recipe("stew", "Stew", "Irish")];
+    const { user } = open(createMemoryStorage(household({ recipes })));
+    await ready();
+    await user.click(within(day("Monday")).getByRole("checkbox"));
+    await user.click(within(day("Wednesday")).getByRole("checkbox"));
+
+    await user.click(button("Shuffle unlocked meals"));
+
+    const shown = weekShown();
+    expect([shown[0], shown[2]]).toEqual(["Tacos", "Ramen"]);
+    expect(["Quiche", "Burgers", "Stew"]).toEqual(expect.arrayContaining([shown[1], shown[3]]));
+    expect(shown.slice(4)).toEqual([null, null, null]);
+  });
+
+  it("saves the plan for the household only when asked, and then shows it as saved", async () => {
     const storage = createMemoryStorage(household());
     const { user } = open(storage);
-    await screen.findByRole("heading", { name: "Pasta" });
+    await ready();
 
-    await user.click(screen.getByRole("button", { name: "Cooked this: Pasta" }));
-    fireEvent.change(screen.getByLabelText("Date cooked"), { target: { value: "2026-11-20" } });
-    await user.type(screen.getByLabelText(/Notes/), "Added peas");
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
+    await user.click(button("Save this week's plan"));
 
-    await waitFor(() => expect(saved(storage)).toHaveLength(1));
-    expect(saved(storage)[0]).toMatchObject({ recipeId: "pasta", preparedOn: "2026-11-20", notes: "Added peas" });
-    expect(await within(card("Pasta")).findByText("Cooked 4 days ago")).toBeTruthy();
+    await waitFor(() => expect(savedWeeks(storage)).toEqual([{ weekOf: WEEK, days: PLAN_DAYS }]));
+    expect(await screen.findByText(/This plan is saved for the household/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save this week's plan" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Shuffle unlocked meals" })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(weekShown().slice(0, 4)).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
   });
 
-  it("refuses a future or missing date beside the field and saves nothing", async () => {
+  it("puts a chosen recipe on a day, and keeps it through a shuffle", async () => {
     const storage = createMemoryStorage(household());
     const { user, connection } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
-    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    const date = screen.getByLabelText("Date cooked");
+    await ready();
 
-    fireEvent.change(date, { target: { value: "2026-11-25" } });
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
-    expect(screen.getByRole("alert").textContent).toBe("Choose today or an earlier date.");
-    expect(date.getAttribute("aria-invalid")).toBe("true");
+    const choices = await choose(user, "Wednesday");
+    expect(within(choices).getByRole("button", { name: /^Ramen/ }).getAttribute("aria-pressed")).toBe("true");
+    await user.type(within(choices).getByLabelText("Search recipes"), "qui");
+    await user.click(within(choices).getByRole("button", { name: /^Quiche/ }));
 
-    fireEvent.change(date, { target: { value: "" } });
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
-    expect(screen.getByRole("alert").textContent).toBe("Choose the date it was cooked.");
-
-    expect(screen.getByRole("dialog", { name: "Cooked this" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(dinnerOn("Wednesday")).toBe("Quiche");
+    expect(within(day("Wednesday")).getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
+    await user.click(button("Shuffle unlocked meals"));
+    expect(dinnerOn("Wednesday")).toBe("Quiche");
     expect(connection.puts()).toBe(0);
   });
 
-  it("records nothing when the form is cancelled or dismissed", async () => {
+  it("plans a dinner out somewhere new, remembers the place, and offers it next time", async () => {
     const storage = createMemoryStorage(household());
-    const { user, connection } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    const { user } = open(storage);
+    await ready();
 
-    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    await user.type(screen.getByLabelText(/Notes/), "Never mind");
-    await user.click(screen.getAllByRole("button", { name: "Cancel" })[1]);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    let choices = await choose(user, "Friday");
+    await user.type(within(choices).getByLabelText("Somewhere new"), " Andy's Sushi ");
+    await user.click(within(choices).getByRole("button", { name: "Eat here" }));
 
-    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    expect((screen.getByLabelText(/Notes/) as HTMLTextAreaElement).value).toBe("");
+    expect(dinnerOn("Friday")).toBe("Andy's Sushi");
+    expect(within(day("Friday")).getByText("Eating out")).toBeTruthy();
+    await waitFor(() => expect(storage.current()!.places).toEqual(["Andy's Sushi"]));
+    // The place is remembered, but the week itself is still not saved.
+    expect(savedWeeks(storage)).toEqual([]);
+
+    choices = await choose(user, "Saturday");
+    await user.click(within(choices).getByRole("button", { name: "Andy's Sushi" }));
+    expect(dinnerOn("Saturday")).toBe("Andy's Sushi");
+
+    await user.click(button("Save this week's plan"));
+    await waitFor(() => expect(savedWeeks(storage)).toHaveLength(1));
+    expect(savedWeeks(storage)[0].days).toEqual({
+      ...PLAN_DAYS,
+      fri: { kind: "out", place: "Andy's Sushi" },
+      sat: { kind: "out", place: "Andy's Sushi" },
+    });
+  });
+
+  it("plans a dinner out before the place is decided", async () => {
+    const { user } = open(createMemoryStorage(household()));
+    await ready();
+
+    await user.click(within(await choose(user, "Friday")).getByRole("button", { name: "Not sure where yet" }));
+
+    expect(dinnerOn("Friday")).toBe("Eat out");
+    expect(within(day("Friday")).getByText("No place chosen yet.")).toBeTruthy();
+  });
+
+  it("adds a weekend dinner only when asked, and clears a day back to nothing planned", async () => {
+    const { user } = open(createMemoryStorage(household()));
+    await ready();
+    expect(dinnerOn("Sunday")).toBeNull();
+
+    await user.click(within(await choose(user, "Sunday")).getByRole("button", { name: /^Quiche/ }));
+    expect(dinnerOn("Sunday")).toBe("Quiche");
+
+    await user.click(within(await choose(user, "Tuesday")).getByRole("button", { name: "Nothing planned" }));
+    expect(dinnerOn("Tuesday")).toBeNull();
+    // A night cleared by hand stays clear when the rest is shuffled.
+    await user.click(button("Shuffle unlocked meals"));
+    expect(dinnerOn("Tuesday")).toBeNull();
+    expect(dinnerOn("Sunday")).toBe("Quiche");
+  });
+
+  it("changes nothing when the choices are cancelled or dismissed", async () => {
+    const { user } = open(createMemoryStorage(household()));
+    await ready();
+
+    await user.click(within(await choose(user, "Monday")).getByRole("button", { name: "Cancel" }));
+    await choose(user, "Monday");
     await user.keyboard("{Escape}");
+
     expect(screen.queryByRole("dialog")).toBeNull();
-
-    expect(connection.puts()).toBe(0);
-    expect(saved(storage)).toEqual([]);
+    expect(weekShown().slice(0, 4)).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
   });
 
-  it("creates no record from keeping or shuffling suggestions", async () => {
-    const storage = createMemoryStorage(household());
-    const { user, connection } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+  it("picks a recipe for a day that is not already in the week", async () => {
+    const { user } = open(createMemoryStorage(household()));
+    await ready();
 
-    await user.click(screen.getByRole("checkbox", { name: "Lock Tacos" }));
-    await user.click(screen.getByRole("button", { name: "Shuffle unlocked meals" }));
+    await user.click(within(await choose(user, "Thursday")).getByRole("button", { name: "Pick for me" }));
 
-    expect(screen.getAllByRole("heading", { level: 2 })[0].textContent).toBe("Tacos");
-    expect(connection.puts()).toBe(0);
-    expect(saved(storage)).toEqual([]);
-    expect(within(card("Tacos")).getByText("Not cooked yet")).toBeTruthy();
+    // Quiche is the only recipe not on another night.
+    expect(dinnerOn("Thursday")).toBe("Quiche");
   });
 
-  it("records a meal from the full catalog that was not suggested", async () => {
-    const storage = createMemoryStorage(household());
-    const { user } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+  it("says so when no other recipe fits, and leaves the day as it was", async () => {
+    const { user } = open(createMemoryStorage(household({ recipes: RECIPES.slice(0, 4) })));
+    await ready();
 
-    await openMenuItem(user, /View All/);
-    const catalog = screen.getByRole("dialog", { name: "All meals" });
-    expect(within(catalog).getAllByRole("article")).toHaveLength(5);
-    await user.click(within(catalog).getByRole("button", { name: "Cooked this: Quiche" }));
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
+    const choices = await choose(user, "Thursday");
+    await user.click(within(choices).getByRole("button", { name: "Pick for me" }));
 
-    await waitFor(() => expect(saved(storage)).toHaveLength(1));
-    expect(saved(storage)[0]).toMatchObject({ recipeId: "quiche", recipeNameAtTime: "Quiche", preparedOn: "2026-11-24" });
-    expect(await within(catalog).findByText(/Cooked today/)).toBeTruthy();
+    expect(within(choices).getByText(/No other recipe fits/)).toBeTruthy();
+    expect(dinnerOn("Thursday")).toBe("Curry");
+  });
+
+  it("explains nights it could not fill", async () => {
+    window.localStorage.clear();
+    open(createMemoryStorage(household({ recipes: RECIPES.slice(0, 2) })));
+    await ready();
+
+    expect(weekShown().filter(Boolean)).toHaveLength(2);
+    expect(screen.getByText(/There were not enough recipes that fit together to fill every night/)).toBeTruthy();
+  });
+
+  it("marks a recent meal it had to fall back on", async () => {
+    window.localStorage.clear();
+    const lastWeek = week("2026-11-16", { tue: "tacos", wed: "pasta", thu: "ramen", fri: "curry" });
+    open(createMemoryStorage(household({ recipes: RECIPES.slice(0, 4), weeks: [lastWeek] })));
+    await ready();
+
+    expect(screen.getAllByText("Recent repeat")).toHaveLength(4);
+    expect(screen.getByText(/cooked in the 7 days before this week/)).toBeTruthy();
   });
 });
 
-describe("cooking history", () => {
-  const history = [
-    cooked("p1", "tacos", "2026-11-23", { notes: "Extra salsa" }),
-    cooked("p2", "pasta", "2026-11-23"),
-    cooked("p3", "tacos", "2026-11-10"),
+describe("a dinner we have every week", () => {
+  it("starts later weeks with it once a day is marked, and stops when unmarked", async () => {
+    const storage = createMemoryStorage(household());
+    const { user } = open(storage);
+    await ready();
+
+    await user.click(within(day("Monday")).getByRole("button", { name: "Every Monday" }));
+
+    await waitFor(() => expect(storage.current()!.settings.usualDinners).toEqual({ mon: { kind: "recipe", recipeId: "tacos" } }));
+    expect(within(day("Monday")).getByRole("button", { name: "Every Monday" }).getAttribute("aria-pressed")).toBe("true");
+    // Marking a usual dinner does not save this week's plan.
+    expect(savedWeeks(storage)).toEqual([]);
+
+    await user.click(button("Next week"));
+    expect(dinnerOn("Monday")).toBe("Tacos");
+    expect(within(day("Monday")).getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
+    expect(weekShown().slice(1, 4)).not.toContain("Tacos");
+
+    await user.click(within(day("Monday")).getByRole("button", { name: "Every Monday" }));
+    await waitFor(() => expect(storage.current()!.settings.usualDinners).toEqual({}));
+  });
+
+  it("can be a place to eat out, and a different dinner that week leaves the usual one alone", async () => {
+    const storage = createMemoryStorage(withUsual({ fri: { kind: "out" } }, { places: ["Andy's Sushi"] }));
+    const { user } = open(storage);
+    await ready();
+    showDraft(WEEK, PLAN);
+
+    await user.click(within(await choose(user, "Friday")).getByRole("button", { name: "Andy's Sushi" }));
+    expect(within(day("Friday")).getByRole("button", { name: "Every Friday" }).getAttribute("aria-pressed")).toBe("false");
+    expect(storage.current()!.settings.usualDinners).toEqual({ fri: { kind: "out" } });
+
+    await user.click(within(day("Friday")).getByRole("button", { name: "Every Friday" }));
+    await waitFor(() =>
+      expect(storage.current()!.settings.usualDinners).toEqual({ fri: { kind: "out", place: "Andy's Sushi" } }),
+    );
+  });
+});
+
+describe("a saved week", () => {
+  const savedHome = () => household({ weeks: [week(WEEK, PLAN, { fri: true })] });
+
+  it("shows the household's plan rather than this device's draft", async () => {
+    showDraft(WEEK, { mon: "quiche" });
+    open(createMemoryStorage(savedHome()));
+    await ready();
+
+    expect(weekShown()).toEqual(["Tacos", "Pasta", "Ramen", "Curry", "Eat out", null, null]);
+    expect(screen.getByText(/This plan is saved for the household/)).toBeTruthy();
+  });
+
+  it("saves a change to one day straight away", async () => {
+    const storage = createMemoryStorage(savedHome());
+    const { user } = open(storage);
+    await ready();
+
+    await user.click(within(await choose(user, "Wednesday")).getByRole("button", { name: /^Quiche/ }));
+    await waitFor(() => expect(savedWeeks(storage)[0].days.wed).toEqual({ kind: "recipe", recipeId: "quiche" }));
+
+    const choices = await choose(user, "Friday");
+    await user.type(within(choices).getByLabelText("Somewhere new"), "Thai Palace");
+    await user.click(within(choices).getByRole("button", { name: "Eat here" }));
+    await waitFor(() => expect(savedWeeks(storage)[0].days.fri).toEqual({ kind: "out", place: "Thai Palace" }));
+    expect(storage.current()!.places).toEqual(["Thai Palace"]);
+
+    await user.click(within(await choose(user, "Monday")).getByRole("button", { name: "Nothing planned" }));
+    await waitFor(() => expect(savedWeeks(storage)[0].days.mon).toBeUndefined());
+    expect(savedWeeks(storage)[0].days.tue).toEqual({ kind: "recipe", recipeId: "pasta" });
+  });
+
+  it("still shows a recipe that was archived after it was planned", async () => {
+    const recipes = RECIPES.map((entry) => (entry.id === "tacos" ? { ...entry, archivedAt: "2026-11-24T00:00:00Z" } : entry));
+    open(createMemoryStorage(household({ recipes, weeks: [week(WEEK, PLAN)] })));
+    await ready();
+
+    expect(dinnerOn("Monday")).toBe("Tacos");
+  });
+});
+
+describe("moving between weeks", () => {
+  it("suggests a fresh plan for next week and comes back to the week being planned", async () => {
+    const storage = createMemoryStorage(household({ weeks: [week(WEEK, PLAN)] }));
+    const { user, connection } = open(storage);
+    await ready();
+
+    await user.click(button("Next week"));
+
+    expect(screen.getByText(/Next week · Nov 30 – Dec 6/)).toBeTruthy();
+    expect(screen.getByText(/Not saved yet/)).toBeTruthy();
+    expect(weekShown().slice(0, 4).filter(Boolean)).toHaveLength(4);
+    // Quiche was not cooked this week, so it is always among next week's suggestions.
+    expect(weekShown()).toContain("Quiche");
+
+    await user.click(button("Back to the week we're planning"));
+    expect(screen.getByText(/This week · Nov 23 – Nov 29/)).toBeTruthy();
+    expect(weekShown().slice(0, 4)).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
+    expect(connection.puts()).toBe(0);
+  });
+
+  it("opens an unplanned past week empty, to be filled in and saved", async () => {
+    const storage = createMemoryStorage(household());
+    const { user } = open(storage);
+    await ready();
+
+    await user.click(button("Previous week"));
+
+    expect(screen.getByText(/Week of · Nov 16 – Nov 22/)).toBeTruthy();
+    expect(weekShown()).toEqual([null, null, null, null, null, null, null]);
+    expect(screen.getByText(/No plan was saved for this week/)).toBeTruthy();
+    expect(button("Shuffle unlocked meals").disabled).toBe(true);
+
+    await user.click(within(await choose(user, "Thursday")).getByRole("button", { name: /^Ramen/ }));
+    await user.click(button("Save this week's plan"));
+    await waitFor(() => expect(savedWeeks(storage)).toEqual([week("2026-11-16", { thu: "ramen" })]));
+  });
+});
+
+describe("dinner history", () => {
+  const weeks = [
+    week(WEEK, { mon: "tacos", tue: "pasta", thu: "curry" }, { fri: "Andy's Sushi" }),
+    week("2026-11-16", { wed: "ramen" }, { fri: "Thai Palace", sat: true }),
   ];
 
-  async function openHistory(storage: MemoryStorage) {
-    const opened = open(storage);
-    await screen.findByRole("heading", { name: "Ramen" });
-    await openMenuItem(opened.user, /Cooking history/);
-    return { ...opened, dialog: screen.getByRole("dialog", { name: "Cooking history" }) };
-  }
+  it("lists what was planned up to today by week, newest first, and leaves out what is still ahead", async () => {
+    const { user } = open(createMemoryStorage(household({ weeks })));
+    await ready();
+    await openMenuItem(user, /Dinner history/);
 
-  it("lists what was cooked by day, newest first, and filters by recipe", async () => {
-    const { user, dialog } = await openHistory(createMemoryStorage(household({ preparations: history })));
-
-    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
-      "Monday, November 23",
-      "Tuesday, November 10",
+    const history = screen.getByRole("dialog", { name: "Dinner history" });
+    expect(within(history).getByText("5 dinners from your saved weekly plans.")).toBeTruthy();
+    const [thisWeek, lastWeek] = within(history).getAllByRole("region");
+    expect(within(thisWeek).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["TodayPasta", "Mon Nov 23Tacos"]);
+    expect(within(lastWeek).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Sat Nov 21Ate out",
+      "Fri Nov 20Ate out · Thai Palace",
+      "Wed Nov 18Ramen",
     ]);
-    expect(within(dialog).getByText("Extra salsa")).toBeTruthy();
-    expect(within(dialog).getByText("3 meals recorded.")).toBeTruthy();
-
-    await user.selectOptions(within(dialog).getByLabelText("Show"), "Pasta");
-    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1);
-    expect(within(dialog).getAllByRole("heading", { level: 3 })).toHaveLength(1);
   });
 
-  it("explains an empty history", async () => {
-    const { dialog } = await openHistory(createMemoryStorage(household()));
+  it("counts a plan as history without any further step, and not before it is saved", async () => {
+    const storage = createMemoryStorage(household());
+    const { user } = open(storage);
+    await ready();
+    expect(within(screen.getByRole("button", { name: "Open menu" })).queryByText("2")).toBeNull();
 
-    expect(within(dialog).getByText(/Nothing recorded yet/)).toBeTruthy();
+    await openMenuItem(user, /Dinner history/);
+    expect(screen.getByText(/Nothing yet. Save a week's plan/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close dinner history" }));
+
+    await user.click(button("Save this week's plan"));
+    await waitFor(() => expect(savedWeeks(storage)).toHaveLength(1));
+    await openMenuItem(user, /Dinner history/);
+
+    const items = within(screen.getByRole("dialog", { name: "Dinner history" })).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual(["TodayPasta", "Mon Nov 23Tacos"]);
   });
 
-  it("corrects a record's date and notes without changing which record it is", async () => {
-    const storage = createMemoryStorage(household({ preparations: history }));
-    const { user } = await openHistory(storage);
+  it("opens a past week on the planning screen, where a day can be corrected", async () => {
+    const storage = createMemoryStorage(household({ weeks }));
+    const { user } = open(storage);
+    await ready();
+    await openMenuItem(user, /Dinner history/);
 
-    await user.click(screen.getByRole("button", { name: "Edit Tacos, Nov 23" }));
-    const editor = screen.getByRole("dialog", { name: "Edit cooking record" });
-    expect((within(editor).getByLabelText("Date cooked") as HTMLInputElement).value).toBe("2026-11-23");
-    fireEvent.change(within(editor).getByLabelText("Date cooked"), { target: { value: "2026-11-22" } });
-    await user.clear(within(editor).getByLabelText(/Notes/));
-    await user.click(within(editor).getByRole("button", { name: "Save changes" }));
+    await user.click(screen.getByRole("button", { name: "Open the week of nov 16" }));
 
-    await waitFor(() => expect(saved(storage)[0].preparedOn).toBe("2026-11-22"));
-    expect(saved(storage)).toEqual([
-      { ...history[0], preparedOn: "2026-11-22", notes: undefined },
-      history[1],
-      history[2],
-    ].map((entry) => JSON.parse(JSON.stringify(entry))));
-    expect(await screen.findByRole("heading", { level: 3, name: "Sunday, November 22" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(weekShown()).toEqual([null, null, "Ramen", null, "Thai Palace", "Eat out", null]);
+    await user.click(within(await choose(user, "Saturday")).getByRole("button", { name: /^Quiche/ }));
+    await waitFor(() => expect(savedWeeks(storage)[0].days.sat).toEqual({ kind: "recipe", recipeId: "quiche" }));
   });
 
-  it("removes a mistaken record and restores the identical record on undo", async () => {
-    const storage = createMemoryStorage(household({ preparations: history }));
-    const { user, dialog } = await openHistory(storage);
+  it("shows a renamed recipe under its new name", async () => {
+    const recipes = RECIPES.map((entry) => (entry.id === "tacos" ? { ...entry, name: "Fish tacos" } : entry));
+    const { user } = open(createMemoryStorage(household({ recipes, weeks })));
+    await ready();
+    await openMenuItem(user, /Dinner history/);
 
-    await user.click(within(dialog).getByRole("button", { name: "Remove Pasta, Nov 23" }));
-    await waitFor(() => expect(saved(storage).map((entry) => entry.id)).toEqual(["p1", "p3"]));
-    expect(within(dialog).getByText("Removed Pasta from Nov 23.")).toBeTruthy();
-    expect(within(card("Pasta")).getByText("Not cooked yet")).toBeTruthy();
-
-    await user.click(within(dialog).getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(saved(storage)).toHaveLength(3));
-    expect(saved(storage)).toContainEqual(history[1]);
-    expect(within(dialog).queryByText(/Removed Pasta/)).toBeNull();
-  });
-
-  it("keeps history under a renamed recipe and after a recipe is archived", async () => {
-    const recipes = [
-      recipe("tacos", "Street Tacos", "Mexican"),
-      recipe("pasta", "Pasta", "Italian", { archivedAt: "2026-11-24T00:00:00Z" }),
-      ...RECIPES.slice(2),
-    ];
-    const { dialog } = await openHistory(createMemoryStorage(household({ recipes, preparations: history })));
-
-    const entries = within(dialog).getAllByRole("listitem").map((item) => item.textContent);
-    expect(entries.filter((text) => text?.includes("Street Tacos") && text.includes("Recorded as Tacos"))).toHaveLength(2);
-    expect(entries.some((text) => text?.includes("Pasta"))).toBe(true);
-    // The renamed recipe keeps its slot and its history; the archived one leaves the suggestions.
-    expect(within(card("Street Tacos")).getByText("Cooked yesterday")).toBeTruthy();
-    expect(screen.queryByRole("heading", { level: 2, name: "Pasta", hidden: true })).toBeNull();
+    expect(within(screen.getByRole("dialog", { name: "Dinner history" })).getByText("Fish tacos")).toBeTruthy();
   });
 });
 
-describe("suggestions and cooking history", () => {
-  const names = () => screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
-
-  it("leaves a recently cooked meal out of a new plan when enough others fit", async () => {
-    window.localStorage.clear();
-    open(createMemoryStorage(household({ preparations: [cooked("p1", "tacos", "2026-11-23")] })));
-
-    await screen.findAllByRole("heading", { level: 2 });
-    expect(names().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
-    expect(screen.queryByText("Recent repeat")).toBeNull();
-  });
-
-  it("suggests a meal cooked again after the household's cooldown has passed", async () => {
-    window.localStorage.clear();
-    const preparations = [cooked("p1", "tacos", "2026-11-23"), cooked("p2", "pasta", "2026-11-17")];
-    open(createMemoryStorage(household({ preparations })));
-
-    await screen.findAllByRole("heading", { level: 2 });
-    expect(names().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
-    expect(screen.queryByText("Recent repeat")).toBeNull();
-  });
-
-  it("falls back to the least recent meal and says so when the others cannot fill the plan", async () => {
-    window.localStorage.clear();
-    const preparations = [cooked("p1", "tacos", "2026-11-23"), cooked("p2", "pasta", "2026-11-20")];
-    open(createMemoryStorage(household({ preparations })));
-
-    await screen.findAllByRole("heading", { level: 2 });
-    expect(names().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
-    expect(within(card("Pasta")).getByText("Recent repeat")).toBeTruthy();
-    expect(screen.getAllByText("Recent repeat")).toHaveLength(1);
-    expect(screen.getByText(/Pasta was cooked in the last 7 days/)).toBeTruthy();
-  });
-
-  it("keeps the visible plan when a meal is recorded, then replaces that meal on the next shuffle", async () => {
-    const storage = createMemoryStorage(household());
+describe("places we eat out", () => {
+  it("adds and removes places, and refuses a repeat", async () => {
+    const storage = createMemoryStorage(household({ places: ["Thai Palace"], weeks: [week("2026-11-16", {}, { fri: "Thai Palace" })] }));
     const { user } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
+    await openMenuItem(user, /Places we eat out/);
+    const places = screen.getByRole("dialog", { name: "Places we eat out" });
 
-    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
-    await waitFor(() => expect(saved(storage)).toHaveLength(1));
-    expect(names()).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
+    await user.type(within(places).getByLabelText("Add a place"), "thai palace");
+    expect(within(places).getByText("That place is already on the list.")).toBeTruthy();
+    expect((within(places).getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
 
-    await user.click(screen.getByRole("button", { name: "Shuffle unlocked meals" }));
-    expect(names().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
-    expect(screen.queryByText("Recent repeat")).toBeNull();
-  });
+    await user.clear(within(places).getByLabelText("Add a place"));
+    await user.type(within(places).getByLabelText("Add a place"), "Andy's Sushi{Enter}");
+    await waitFor(() => expect(storage.current()!.places).toEqual(["Andy's Sushi", "Thai Palace"]));
+    expect(within(places).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Andy's Sushi", "Thai Palace"]);
 
-  it("keeps a locked meal through a shuffle even though it was just cooked", async () => {
-    const storage = createMemoryStorage(household({ preparations: [cooked("p1", "tacos", "2026-11-23")] }));
-    const { user } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
-
-    await user.click(screen.getByRole("checkbox", { name: "Lock Tacos" }));
-    await user.click(screen.getByRole("button", { name: "Shuffle unlocked meals" }));
-
-    expect(names()[0]).toBe("Tacos");
-    expect(names()).toContain("Quiche");
-    expect(screen.queryByText("Recent repeat")).toBeNull();
-  });
-
-  it("shows fewer meals with the reason when the recipes cannot be combined", async () => {
-    window.localStorage.clear();
-    const recipes = ["a", "b", "c", "d", "e"].map((id) => recipe(id, `Taco ${id}`, "Mexican"));
-    open(createMemoryStorage(household({ recipes })));
-
-    expect(await screen.findAllByRole("heading", { level: 2 })).toHaveLength(1);
-    expect(screen.getByText(/Only 1 of your recipes fit together/)).toBeTruthy();
-  });
-
-  it("keeps locked meals that a recipe change made incompatible, explains it, and adds no more", async () => {
-    const recipes = [
-      recipe("tacos", "Tacos", "Mexican", { difficulty: "hard" }),
-      recipe("pasta", "Pasta", "Italian", { difficulty: "hard" }),
-      recipe("ramen", "Ramen", "Japanese"),
-      recipe("curry", "Curry", "Indian"),
-      recipe("stew", "Stew", "Irish", { difficulty: "hard" }),
-      recipe("quiche", "Quiche", "French"),
-      recipe("soup", "Soup", "Thai"),
-    ];
-    showPlan(PLAN, ["tacos", "pasta"]);
-    const { user } = open(createMemoryStorage(household({ recipes })));
-    await screen.findByRole("heading", { name: "Tacos" });
-
-    expect(screen.getByText(/The meals you kept include more than one hard meal/)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Shuffle unlocked meals" }));
-
-    expect(names().slice(0, 2)).toEqual(["Tacos", "Pasta"]);
-    expect(names().slice(2).sort()).toEqual(["Quiche", "Soup"]);
+    await user.click(within(places).getByRole("button", { name: "Remove Thai Palace" }));
+    await waitFor(() => expect(storage.current()!.places).toEqual(["Andy's Sushi"]));
+    // The dinner already planned there keeps its name.
+    expect(savedWeeks(storage)[0].days.fri).toEqual({ kind: "out", place: "Thai Palace" });
   });
 });
 
 describe("more than one device", () => {
-  it("shows a meal recorded on another device when this one comes back into view", async () => {
+  it("shows the plan another device saved when this one comes back into view", async () => {
     const storage = createMemoryStorage(household());
     open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
 
     const other = createDevice(storage, memoryLocalStorage());
     await other.client.load();
-    await other.client.update((store) => ({ ...store, preparations: [cooked("p1", "ramen", "2026-11-24")] }));
+    await other.client.update((store) => ({ ...store, weeks: [week(WEEK, { mon: "quiche" }, { fri: "Andy's Sushi" })] }));
 
     fireEvent.focus(window);
 
-    expect(await within(card("Ramen")).findByText("Cooked today")).toBeTruthy();
+    await waitFor(() => expect(weekShown()).toEqual(["Quiche", null, null, null, "Andy's Sushi", null, null]));
+    expect(screen.getByText(/This plan is saved for the household/)).toBeTruthy();
   });
 
-  it("pauses recording and keeps this device's entry when the household changed elsewhere", async () => {
+  it("does not save over a change made elsewhere, and keeps this device's plan to save afterwards", async () => {
     const storage = createMemoryStorage(household());
     const { user } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
     const other = createDevice(storage, memoryLocalStorage());
     await other.client.load();
-    await other.client.update((store) => ({ ...store, preparations: [cooked("other", "ramen", "2026-11-24")] }));
+    await other.client.update((store) => ({ ...store, places: ["Andy's Sushi"] }));
 
-    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
+    await user.click(button("Save this week's plan"));
 
     expect((await screen.findByRole("alert")).textContent).toContain("Changed elsewhere");
-    expect(saved(storage).map((entry) => entry.id)).toEqual(["other"]);
-    await user.click(screen.getAllByRole("button", { name: "Cancel" })[1]);
-    expect((screen.getByRole("button", { name: "Cooked this: Tacos" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(savedWeeks(storage)).toEqual([]);
+    expect(screen.getByText(/has not reached the household yet/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Export my copy" })).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Discard my changes" }));
-    expect(await within(card("Ramen")).findByText("Cooked today")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Cooked this: Tacos" }) as HTMLButtonElement).disabled).toBe(false);
+    // The plan is still on this device as a draft, and can now be saved on top of the other change.
+    await waitFor(() => expect(button("Save this week's plan").disabled).toBe(false));
+    expect(weekShown().slice(0, 4)).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
+    await user.click(button("Save this week's plan"));
+    await waitFor(() => expect(savedWeeks(storage)).toEqual([{ weekOf: WEEK, days: PLAN_DAYS }]));
+    expect(storage.current()!.places).toEqual(["Andy's Sushi"]);
   });
 });
 
 describe("when saving fails", () => {
-  it("never claims success, keeps the entry, and saves it exactly once on retry", async () => {
+  it("never claims success, keeps the plan, and saves it exactly once on retry", async () => {
     const storage = createMemoryStorage(household());
     const { user, connection } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
     connection.failNext("lose-response");
 
-    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
+    await user.click(button("Save this week's plan"));
 
     expect(await screen.findByText(/Couldn't confirm the save/)).toBeTruthy();
     expect(screen.queryByText("Saved")).toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(/This plan is saved for the household/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByText("Saved")).toBeTruthy();
-    expect(saved(storage)).toHaveLength(1);
+    expect(savedWeeks(storage)).toEqual([{ weekOf: WEEK, days: PLAN_DAYS }]);
     expect(storage.current()).toMatchObject({ rev: 5 });
   });
 
-  it("restores an unsaved entry after the page is reopened", async () => {
+  it("restores an unsaved plan after the page is reopened", async () => {
     const storage = createMemoryStorage(household());
     const first = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
     first.connection.failNext("offline");
-    await first.user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    await first.user.click(screen.getByRole("button", { name: "Save to history" }));
+    await first.user.click(button("Save this week's plan"));
     await screen.findByText(/Couldn't confirm the save/);
     first.unmount();
 
     const second = open(storage);
 
     expect(await screen.findByText(/Changes from earlier were not saved/)).toBeTruthy();
-    expect(within(card("Tacos")).getByText("Cooked today")).toBeTruthy();
-    expect(saved(storage)).toEqual([]);
+    expect(weekShown().slice(0, 4)).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
+    expect(savedWeeks(storage)).toEqual([]);
     await second.user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(saved(storage)).toHaveLength(1));
+    await waitFor(() => expect(savedWeeks(storage)).toHaveLength(1));
   });
 
-  it("shows the last loaded meals read-only when opened offline", async () => {
-    const storage = createMemoryStorage(household({ preparations: [cooked("p1", "tacos", "2026-11-23")] }));
+  it("shows the last loaded plan read-only when opened offline", async () => {
+    const storage = createMemoryStorage(household({ weeks: [week("2026-11-16", { fri: "tacos" })] }));
     const first = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
     first.unmount();
 
     const device = createDevice(storage);
@@ -473,20 +597,22 @@ describe("when saving fails", () => {
     device.render(<App />);
 
     expect(await screen.findByText(/Offline — showing meals as of/)).toBeTruthy();
-    expect(within(card("Tacos")).getByText("Cooked yesterday")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Cooked this: Tacos" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(day("Monday")).getByText("Cooked 4 days ago")).toBeTruthy();
+    expect(button("Save this week's plan").disabled).toBe(true);
+    expect(button("Every Monday").disabled).toBe(true);
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByText(/Offline/)).toBeNull());
-    expect((screen.getByRole("button", { name: "Cooked this: Tacos" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(button("Save this week's plan").disabled).toBe(false);
   });
 });
 
 describe("this device's data", () => {
+  const stored = () => household({ places: ["Andy's Sushi"], weeks: [week("2026-11-16", { mon: "tacos" }, { fri: "Andy's Sushi" })] });
+
   it("exports the whole household as a JSON file", async () => {
-    const stored = household({ preparations: [cooked("p1", "tacos", "2026-11-23")] });
-    const { user } = open(createMemoryStorage(stored));
-    await screen.findByRole("heading", { name: "Tacos" });
+    const { user } = open(createMemoryStorage(stored()));
+    await ready();
     const files: Blob[] = [];
     URL.createObjectURL = vi.fn((file: Blob) => (files.push(file), "blob:export"));
     URL.revokeObjectURL = vi.fn();
@@ -502,33 +628,33 @@ describe("this device's data", () => {
       reader.onload = () => resolve(String(reader.result));
       reader.readAsText(files[0]);
     });
-    expect(JSON.parse(text)).toEqual(stored);
+    expect(JSON.parse(text)).toEqual(stored());
   });
 
   it("clears what is kept here only after confirming, and never changes the household", async () => {
-    const stored = household({ preparations: [cooked("p1", "tacos", "2026-11-23")] });
-    const storage = createMemoryStorage(stored);
+    const storage = createMemoryStorage(stored());
     const { user, connection } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
     window.localStorage.setItem("unrelated", "kept");
+    window.localStorage.setItem("recipe-picker-plan-v1", "left by an earlier release");
     const appKeys = () => Object.keys(window.localStorage).filter((key) => key.startsWith("recipe-picker"));
-    expect(appKeys().length).toBeGreaterThanOrEqual(2);
+    expect(appKeys()).toContain(DRAFT_KEY);
 
     await openMenuItem(user, /Clear this device/);
     const prompt = screen.getByRole("alertdialog", { name: "Clear this device's data?" });
     expect(within(prompt).queryByText(/have not been saved/)).toBeNull();
     await user.click(within(prompt).getByRole("button", { name: "Cancel" }));
-    expect(appKeys().length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole("heading", { name: "Tacos" })).toBeTruthy();
+    expect(appKeys()).toContain(DRAFT_KEY);
+    expect(dinnerOn("Monday")).toBe("Tacos");
 
     await openMenuItem(user, /Clear this device/);
     await user.click(screen.getByRole("button", { name: "Clear this device" }));
 
     expect(await screen.findByText(/This device's data was cleared/)).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Tacos" })).toBeNull();
+    expect(screen.queryByRole("article")).toBeNull();
     expect(appKeys()).toEqual([]);
     expect(window.localStorage.getItem("unrelated")).toBe("kept");
-    expect(storage.current()).toEqual(stored);
+    expect(storage.current()).toEqual(stored());
     expect(connection.puts()).toBe(0);
 
     // Coming back to the tab must not quietly put the data back.
@@ -537,16 +663,16 @@ describe("this device's data", () => {
     expect(appKeys()).toEqual([]);
 
     await user.click(screen.getByRole("button", { name: "Open Recipe Picker again" }));
-    expect(await screen.findAllByRole("heading", { level: 2 })).toHaveLength(4);
+    await ready();
+    expect(weekShown().slice(0, 4).filter(Boolean)).toHaveLength(4);
   });
 
   it("warns before discarding changes that were never saved", async () => {
     const storage = createMemoryStorage(household());
     const { user, connection } = open(storage);
-    await screen.findByRole("heading", { name: "Tacos" });
+    await ready();
     connection.failNext("offline", "offline");
-    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
+    await user.click(button("Save this week's plan"));
     await screen.findByRole("button", { name: "Retry" });
 
     await openMenuItem(user, /Clear this device/);
@@ -554,7 +680,7 @@ describe("this device's data", () => {
     await user.click(screen.getByRole("button", { name: "Clear this device" }));
 
     await screen.findByText(/This device's data was cleared/);
-    expect(saved(storage)).toEqual([]);
+    expect(savedWeeks(storage)).toEqual([]);
     expect(Object.keys(window.localStorage).filter((key) => key.startsWith("recipe-picker"))).toEqual([]);
   });
 });

@@ -17,7 +17,6 @@ const outputPath = process.argv[2] ? resolve(process.argv[2]) : undefined;
 
 const catalog: unknown = JSON.parse(await readFile(catalogPath, "utf8"));
 const result = convertLegacyCatalog(catalog, {
-  now: new Date(),
   imageExists: (path) => existsSync(join(publicPath, path)),
 });
 
@@ -28,7 +27,7 @@ if (!result.ok) {
 }
 
 const { store } = result;
-console.log(`Converted ${store.recipes.length} recipes; ${store.preparations.length} preparations.`);
+console.log(`Converted ${store.recipes.length} recipes; usual dinners: ${JSON.stringify(store.settings.usualDinners)}.`);
 
 if (outputPath) {
   await mkdir(dirname(outputPath), { recursive: true });

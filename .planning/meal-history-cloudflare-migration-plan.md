@@ -1,6 +1,6 @@
 # Recipe Picker: cooking history and Cloudflare migration
 
-Status: Phases 1–5 implemented locally (shared model, API with local storage, store client, **Cooked this**, History, history-aware suggestions, in-app recipe editor with photo upload, export, device clearing, verified v3 service-worker upgrade). Phase 6 (Cloudflare release preparation) is implemented and tested locally but nothing is deployed; `infra/cloudflare/sst.config.ts` has never been applied. Phase 7 is the operator-run release, described in `infra/cloudflare/README.md`. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
+Status: Phases 1–5 implemented locally (shared model, API with local storage, store client, weekly dinner plans that replaced **Cooked this**, dinner history, history-aware suggestions, in-app recipe editor with photo upload, export, device clearing, verified v3 service-worker upgrade). Phase 6 (Cloudflare release preparation) is implemented and tested locally but nothing is deployed; `infra/cloudflare/sst.config.ts` has never been applied. Phase 7 is the operator-run release, described in `infra/cloudflare/README.md`. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
 Date: 2026-11-17.
 Inspected checkouts: `recipe-picker` at `9638867`; `../trip-planner` at `85abfb8`.
 
@@ -283,6 +283,15 @@ Expected household usage is modest, but account-wide usage and plan limits must 
 | Meaning of adding a recipe | Quick meal entry, optional link, ingredients/instructions/photo | Before editor work; avoids requiring full recipe content for existing meals |
 | Household calendar | `America/Los_Angeles` unless another household setting is chosen | Before date/history tests |
 | Recovery window | Ninety days of revision snapshots; retain referenced media | Before production backup configuration |
+
+Weekly plan (requested 2026-11-26, after Phase 6; implemented locally, supersedes **Cooked this** and the preparation list wherever this plan mentions them):
+
+- The household plans one Monday-to-Sunday week at a time and a saved plan is the history: a planned dinner counts as eaten once its day arrives. There are no notes on dinners.
+- Store schema version 2: `weeks` (one entry per week, a `Dinner` per weekday: a recipe or eating out with an optional place), `places`, and `settings.usualDinners`. `preparations` is gone. Version 1 documents are upgraded when read (`shared/upgrade.ts`); each cooked record becomes that date's dinner, the latest recorded winning a shared date.
+- Planned dates may be in the future, so validation no longer needs the current time.
+- A new week starts with the usual dinners (kept) and suggestions for the remaining nights from Monday to Thursday. Friday defaults to eating out. Saturday and Sunday are optional.
+- The app opens on the current week from Monday to Friday and on the coming week on Saturday and Sunday.
+- A week is a device-local draft until saved; a saved week's days save individually. A new place to eat out is remembered as soon as it is chosen.
 
 Decisions taken while implementing Phases 1–2 (revisit if they prove wrong):
 

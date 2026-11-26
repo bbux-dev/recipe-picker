@@ -42,7 +42,7 @@ export function SaveStatus() {
     content = (
       <>
         <CloudOff aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-[#ffd88d]" />
-        <p className="min-w-0 flex-1 text-pretty">Offline — showing meals as of {since}. Recording is paused.</p>
+        <p className="min-w-0 flex-1 text-pretty">Offline — showing meals as of {since}. Changes are paused.</p>
         <Button
           type="button"
           variant="ghost"

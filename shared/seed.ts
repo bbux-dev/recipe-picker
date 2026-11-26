@@ -2,8 +2,6 @@ import { DEFAULT_SETTINGS, difficulties, SCHEMA_VERSION, type Difficulty, type R
 import { validateStore } from "./validation.ts";
 
 export type SeedOptions = {
-  /** Current instant, passed to store validation. */
-  now: Date;
   /** When given, every converted image path (such as `/assets/tacos.webp`) must exist. */
   imageExists?: (path: string) => boolean;
 };
@@ -32,10 +30,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Convert the legacy `meals.json` catalog (`ethnicity`, `disliked_by`, guessed image
- * extensions) into an initial store with persisted IDs and empty preparation history.
+ * extensions) into an initial store with persisted IDs, no planned weeks, and the default usual dinners.
  * Pure and deterministic: the same catalog always produces the same document.
  */
-export function convertLegacyCatalog(catalog: unknown, { now, imageExists }: SeedOptions): SeedResult {
+export function convertLegacyCatalog(catalog: unknown, { imageExists }: SeedOptions = {}): SeedResult {
   if (!Array.isArray(catalog)) return { ok: false, errors: ["The legacy catalog must be a JSON array of meals."] };
 
   const errors: string[] = [];
@@ -92,9 +90,13 @@ export function convertLegacyCatalog(catalog: unknown, { now, imageExists }: See
 
   if (errors.length > 0) return { ok: false, errors };
 
-  const validation = validateStore(
-    { schemaVersion: SCHEMA_VERSION, rev: 0, settings: { ...DEFAULT_SETTINGS }, recipes, preparations: [] },
-    { now },
-  );
+  const validation = validateStore({
+    schemaVersion: SCHEMA_VERSION,
+    rev: 0,
+    settings: structuredClone(DEFAULT_SETTINGS),
+    recipes,
+    places: [],
+    weeks: [],
+  });
   return validation.ok ? validation : { ok: false, errors: validation.errors };
 }

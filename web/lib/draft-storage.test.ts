@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createDraftStorage, createSnapshotStorage, DRAFT_STORAGE_KEY } from "./draft-storage";
 
 const draft = {
-  schemaVersion: 1 as const,
+  schemaVersion: 2 as const,
   rev: 4,
-  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: {} },
   recipes: [],
-  preparations: [],
+  places: [],
+  weeks: [],
 };
 
 describe("draft storage in the browser", () => {

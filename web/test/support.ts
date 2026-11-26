@@ -18,8 +18,8 @@ function portableBody(body: BodyInit | null | undefined) {
 }
 
 /** A device's connection to the server, with faults and a gate to hold requests in flight. */
-export function connect(storage: MemoryStorage, serverNow: () => Date = () => new Date()) {
-  const handle = createHandler({ storage, media: createMemoryMedia(), user: "household", password: "secret", now: serverNow });
+export function connect(storage: MemoryStorage) {
+  const handle = createHandler({ storage, media: createMemoryMedia(), user: "household", password: "secret" });
   const faults: Fault[] = [];
   const requests: string[] = [];
   let gate: Promise<void> | null = null;

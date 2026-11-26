@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { REQUEST_HEADER, REQUEST_HEADER_VALUE, sameStoreContent, type ApiErrorBody } from "../shared/api.ts";
 import type { Store } from "../shared/types.ts";
+import { upgradeStore } from "../shared/upgrade.ts";
 import { validateStore } from "../shared/validation.ts";
 import { SECURITY_HEADERS } from "../web/security-headers.ts";
 
@@ -73,13 +74,13 @@ async function readHousehold(api: ReturnType<typeof client>): Promise<Store | nu
   }
   if (response.status === 401) throw new OperatorError("The login was refused. Check HOUSEHOLD_USER and HOUSEHOLD_PASSWORD.");
   if (!response.ok) throw new OperatorError(`Could not read the household. ${await problem(response)}`);
-  const validation = validateStore(await response.json(), { now: null });
+  const validation = validateStore(await response.json());
   if (!validation.ok) throw new OperatorError(`The household data is not valid: ${validation.errors.join(" ")}`);
   return validation.store;
 }
 
 function checkedDocument(document: unknown): Store {
-  const validation = validateStore(document, { now: new Date() });
+  const validation = validateStore(upgradeStore(document));
   if (!validation.ok) throw new OperatorError(`That file is not a valid household document:\n  ${validation.errors.join("\n  ")}`);
   return validation.store;
 }
@@ -108,7 +109,7 @@ export async function importHousehold(target: Target, document: unknown) {
   if (!created || !sameStoreContent(created, store)) {
     throw new OperatorError("The household was created, but what is stored does not match the file. Investigate before using it.");
   }
-  return { rev: created.rev, recipes: created.recipes.length, preparations: created.preparations.length };
+  return { rev: created.rev, recipes: created.recipes.length, weeks: created.weeks.length };
 }
 
 /**
@@ -135,7 +136,7 @@ export async function exportHousehold(target: Target, directory: string) {
     await writeFile(join(directory, path.slice(1)), new Uint8Array(await response.arrayBuffer()), { flag: "wx" });
   }
   await writeFile(storePath, `${JSON.stringify(store, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-  return { rev: store.rev, recipes: store.recipes.length, preparations: store.preparations.length, photos: photos.length - missing.length, missing };
+  return { rev: store.rev, recipes: store.recipes.length, weeks: store.weeks.length, photos: photos.length - missing.length, missing };
 }
 
 /**
@@ -162,7 +163,7 @@ export async function restoreHousehold(target: Target, document: unknown, { allo
   const response = await api.write("/api/store", "PUT", JSON.stringify({ ...store, rev: current.rev }), "application/json");
   if (response.status === 409) throw new OperatorError("The household changed while restoring. Nothing was replaced; run restore again.");
   if (!response.ok) throw new OperatorError(`The restore was refused. ${await problem(response)}`);
-  return { replacedRev: current.rev, rev: current.rev + 1, recipes: store.recipes.length, preparations: store.preparations.length, missing };
+  return { replacedRev: current.rev, rev: current.rev + 1, recipes: store.recipes.length, weeks: store.weeks.length, missing };
 }
 
 export type Check = { ok: boolean; label: string };
@@ -234,7 +235,7 @@ export async function verifyDeployment(target: Target, distDirectory?: string): 
   let store: Store | null = null;
   try {
     store = await readHousehold(api);
-    check(true, store ? `household loads: revision ${store.rev}, ${store.recipes.length} recipes, ${store.preparations.length} cooking records` : "no household yet (import one)");
+    check(true, store ? `household loads: revision ${store.rev}, ${store.recipes.length} recipes, ${store.weeks.length} planned weeks` : "no household yet (import one)");
   } catch (error) {
     check(false, `household loads: ${(error as Error).message}`);
   }
@@ -271,12 +272,12 @@ async function main([command, argument, ...flags]: string[]) {
   } else if (command === "import") {
     needsLogin();
     const result = await importHousehold(target, await document());
-    console.log(`Created the household at ${origin}: revision ${result.rev}, ${result.recipes} recipes, ${result.preparations} cooking records.`);
+    console.log(`Created the household at ${origin}: revision ${result.rev}, ${result.recipes} recipes, ${result.weeks} planned weeks.`);
   } else if (command === "export") {
     needsLogin();
     if (!argument) throw new OperatorError("Usage: pnpm hosted export <directory>");
     const result = await exportHousehold(target, resolve(argument));
-    console.log(`Exported revision ${result.rev}: ${result.recipes} recipes, ${result.preparations} cooking records, ${result.photos} uploaded photos to ${resolve(argument)}`);
+    console.log(`Exported revision ${result.rev}: ${result.recipes} recipes, ${result.weeks} planned weeks, ${result.photos} uploaded photos to ${resolve(argument)}`);
     if (result.missing.length > 0) {
       console.error(`These photos could not be downloaded:\n  ${result.missing.join("\n  ")}`);
       process.exitCode = 1;
@@ -284,7 +285,7 @@ async function main([command, argument, ...flags]: string[]) {
   } else if (command === "restore") {
     needsLogin();
     const result = await restoreHousehold(target, await document(), { allowMissingPhotos: flags.includes("--allow-missing-photos") });
-    console.log(`Replaced revision ${result.replacedRev} with the file's contents as revision ${result.rev} (${result.recipes} recipes, ${result.preparations} cooking records). The replaced revision is in backups/.`);
+    console.log(`Replaced revision ${result.replacedRev} with the file's contents as revision ${result.rev} (${result.recipes} recipes, ${result.weeks} planned weeks). The replaced revision is in backups/.`);
   } else {
     throw new OperatorError("Usage: pnpm hosted <verify [dist] | import <store.json> | export <directory> | restore <store.json> [--allow-missing-photos]>");
   }

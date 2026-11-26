@@ -7,8 +7,9 @@
 //   pnpm --dir web build && pnpm --dir web preview
 // Against the Worker (`pnpm worker`, or a hosted site) set HOUSEHOLD_USER and HOUSEHOLD_PASSWORD so the
 // browser can sign in; `vite preview` signs in through its proxy and needs neither.
-// The cooking-record and recipe steps write to that household, so they run only against localhost
-// unless SMOKE_WRITE=1. Never point them at a household whose history matters.
+// The plan-saving and recipe steps write to that household (each run saves one more week and leaves one
+// archived recipe), so they run only against localhost unless SMOKE_WRITE=1. Never point them at a
+// household whose plans matter.
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 const url = process.argv[2];
@@ -29,18 +30,46 @@ page.on("console", (m) => { if (m.type() === "error" || /Content Security Policy
 page.on("pageerror", (e) => errors.push(String(e)));
 const ok = (c, msg) => { console.log(`${c ? "PASS" : "FAIL"} ${msg}`); if (!c) process.exitCode = 1; };
 
-await page.goto(url, { waitUntil: "networkidle" });
-const names = async () => page.locator("article h2").allTextContents();
+const week = page.getByRole("region", { name: "Dinner plan for the week" });
+const names = async () => week.locator("article h2").allTextContents();
+const saveButton = page.getByRole("button", { name: "Save this week's plan" });
+const lockedCount = () => week.getByRole("checkbox", { checked: true }).count();
+
+// Work in the first week nobody has saved yet, so the script can be run again on the same household.
+let weeksAhead = 0;
+async function openUnsavedWeek() {
+  await page.goto(url, { waitUntil: "networkidle" });
+  await week.waitFor();
+  for (let step = 0; step < weeksAhead; step += 1) await page.getByRole("button", { name: "Next week" }).click();
+}
+await openUnsavedWeek();
+while (!(await saveButton.isVisible()) && weeksAhead < 60) {
+  await page.getByRole("button", { name: "Next week" }).click();
+  weeksAhead += 1;
+}
+ok(await saveButton.isVisible(), `found an unsaved week to plan (${weeksAhead} ahead)`);
+
+ok((await week.getByRole("article").count()) === 7, "seven days shown, Monday to Sunday");
 const first = await names();
-ok(first.length === 4, `4 meal cards rendered (${first.length})`);
+const suggestions = await week.getByRole("checkbox").count();
+ok(suggestions >= 3 && suggestions <= 4, `weeknights have suggested recipes (${suggestions})`);
+ok(first.includes("Eat out"), "Friday starts as eating out");
 const imgsLoaded = await page.$$eval("article img", (imgs) => imgs.every((i) => i.complete && i.naturalWidth > 0));
 ok(imgsLoaded, "all card images loaded");
+const lockedAtStart = await lockedCount();
 
-await page.getByRole("checkbox").first().click();
-const locked = first[0];
-await page.getByRole("button", { name: /shuffle|refresh|new/i }).first().click();
+// Keep the first suggestion that is not already kept, then shuffle the rest.
+const keptDayName = await week
+  .getByRole("article")
+  .filter({ has: page.getByRole("checkbox", { checked: false }) })
+  .first()
+  .getAttribute("aria-label");
+const keptDay = week.getByRole("article", { name: keptDayName });
+const kept = await keptDay.locator("h2").textContent();
+await keptDay.getByRole("checkbox").click();
+await page.getByRole("button", { name: "Shuffle unlocked meals" }).click();
 const second = await names();
-ok(second[0] === locked, `locked meal kept after shuffle (${locked})`);
+ok(second.includes(kept) && (await keptDay.locator("h2").textContent()) === kept, `kept meal stays after shuffle (${kept})`);
 ok(second.join() !== first.join(), "shuffle changed unlocked meals");
 
 await page.getByRole("button", { name: "Open menu" }).click();
@@ -60,34 +89,40 @@ ok((await names()).join() === second.join(), "closing the dialog keeps the plan"
 
 const canWrite = process.env.SMOKE_WRITE === "1" || ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 if (canWrite) {
-  const historyCount = async () => {
-    await page.getByRole("button", { name: "Open menu" }).click();
-    const text = await page.getByRole("menuitem", { name: /Cooking history/ }).textContent();
-    await page.keyboard.press("Escape");
-    return Number(text.match(/\d+/)?.[0]);
-  };
-  const before = await historyCount();
-  const cookedName = second[1];
-  await page.getByRole("button", { name: `Cooked this: ${cookedName}` }).click();
-  const cookedDialog = page.getByRole("dialog", { name: "Cooked this" });
-  await cookedDialog.getByRole("button", { name: "Save to history" }).click();
-  await cookedDialog.waitFor({ state: "detached" });
-  await page.getByText("Saved", { exact: true }).waitFor();
-  const cookedCard = page.locator("article", { has: page.getByRole("heading", { name: cookedName, exact: true }) });
-  ok(await cookedCard.getByText("Cooked today").isVisible(), `recorded ${cookedName} as cooked today`);
-  ok((await names()).join() === second.join(), "recording a meal keeps the suggestions in place");
+  // Plan Friday's dinner out somewhere new, save the week, and see it survive a reload.
+  const place = `Smoke Place ${Date.now()}`;
+  await page.getByRole("button", { name: "Change dinner for Friday" }).click();
+  const choices = page.getByRole("dialog", { name: "Friday dinner" });
+  await choices.getByLabel("Somewhere new").fill(place);
+  await choices.getByRole("button", { name: "Eat here" }).click();
+  await choices.waitFor({ state: "detached" });
+  ok((await names()).includes(place), "Friday shows the place chosen for eating out");
+  const planned = await names();
 
-  await page.reload({ waitUntil: "networkidle" });
-  ok((await historyCount()) === before + 1, "cooking record survives a reload (saved to the household)");
+  await saveButton.click();
+  await page.getByText(/This plan is saved for the household/).waitFor();
+  ok(!(await saveButton.isVisible()), "saving the plan replaces the draft controls");
+  await openUnsavedWeek();
+  ok((await names()).join() === planned.join(), "the saved plan survives a reload (saved to the household)");
+
+  await page.getByRole("button", { name: "Change dinner for Thursday" }).click();
+  const thursday = page.getByRole("dialog", { name: "Thursday dinner" });
+  await thursday.getByRole("button", { name: "Nothing planned" }).click();
+  await thursday.waitFor({ state: "detached" });
+  await page.getByText("Saved", { exact: true }).waitFor();
+  await openUnsavedWeek();
+  ok((await names()).length === planned.length - 1, "a change to a saved week is saved straight away");
 
   await page.getByRole("button", { name: "Open menu" }).click();
-  await page.getByRole("menuitem", { name: /Cooking history/ }).click();
-  const history = page.getByRole("dialog", { name: "Cooking history" });
-  await history.getByRole("button", { name: new RegExp(`^Remove ${cookedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) }).first().click();
-  await history.getByText(/^Removed /).waitFor();
-  await history.getByRole("button", { name: "Close cooking history" }).click();
-  await history.waitFor({ state: "detached" });
-  ok((await historyCount()) === before, "removing the record restores the earlier history");
+  await page.getByRole("menuitem", { name: /Places we eat out/ }).click();
+  const places = page.getByRole("dialog", { name: "Places we eat out" });
+  ok(await places.getByText(place).isVisible(), "the new place was added to the household's list");
+  await places.getByRole("button", { name: `Remove ${place}` }).click();
+  await places.getByText(place).waitFor({ state: "detached" });
+  await places.getByRole("button", { name: "Close places" }).click();
+  await places.waitFor({ state: "detached" });
+  // The week it planned is now saved, so later steps use the next one.
+  weeksAhead += 1;
 
   // Add a recipe with a photo, find it, then archive it. Each run leaves one archived recipe behind.
   const recipeName = `Smoke test ${Date.now()}`;
@@ -129,11 +164,12 @@ if (canWrite) {
   await page.getByRole("button", { name: "Close all meals" }).click();
   await meals.waitFor({ state: "detached" });
 } else {
-  console.log("SKIP cooking-record and recipe steps (not localhost; set SMOKE_WRITE=1 to run them)");
-  await page.reload({ waitUntil: "networkidle" });
+  console.log("SKIP plan-saving and recipe steps (not localhost; set SMOKE_WRITE=1 to run them)");
 }
-ok((await page.getByRole("checkbox", { checked: true }).count()) === 0, "an explicit reload starts a fresh plan without locks");
-ok((await names()).length === 4, "4 meal cards after reload");
+await openUnsavedWeek();
+await page.reload({ waitUntil: "networkidle" });
+ok((await lockedCount()) === lockedAtStart, "an explicit reload starts a fresh plan without the locks added");
+ok((await week.getByRole("article").count()) === 7, "seven days after reload");
 
 const sw = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return r.active?.scriptURL; });
 ok(Boolean(sw), `service worker active (${sw})`);
@@ -144,9 +180,9 @@ console.log("caches:", cacheKeys.join(", "));
 await ctx.setOffline(true);
 await page.reload({ waitUntil: "load" }).catch((e) => errors.push("offline reload: " + e.message));
 await page.waitForTimeout(500);
-ok((await names()).length === 4, "renders offline after reload");
+ok((await week.getByRole("article").count()) === 7, "renders offline after reload");
 ok(await page.getByText(/Offline — showing meals as of/).isVisible(), "offline notice shown");
-ok(await page.getByRole("button", { name: /^Cooked this:/ }).first().isDisabled(), "recording is disabled offline");
+ok(await page.getByRole("button", { name: /^Every /, disabled: true }).first().isVisible(), "household changes are disabled offline");
 const cachedApi = await page.evaluate(async () => {
   const hits = [];
   for (const key of await caches.keys()) {

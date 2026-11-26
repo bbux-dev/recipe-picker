@@ -32,8 +32,8 @@ export function ClearDeviceDialog({
           <AlertDialog.Description asChild>
             <div className="mt-2 space-y-2 text-pretty text-base text-[#6c5260]">
               <p>
-                This removes the copy of your meals kept here for offline use, the current suggestions, and any
-                unfinished recipe draft. Your household&apos;s recipes and cooking history are not changed.
+                This removes the copy of your meals kept here for offline use, an unsaved plan for the week, and
+                any unfinished recipe draft. Your household&apos;s recipes and saved plans are not changed.
               </p>
               <p>This browser stays signed in. On a shared device, close the browser afterwards.</p>
               {hasUnsavedChanges && (

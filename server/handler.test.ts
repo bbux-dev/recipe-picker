@@ -1,32 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Preparation, Store } from "../shared/types.ts";
+import type { Store, Week } from "../shared/types.ts";
 import { createHandler, MAX_IMAGE_BYTES, MAX_STORE_BYTES } from "./handler.ts";
 import { createMemoryMedia, createMemoryStorage } from "./memory-storage.ts";
 
 const ORIGIN = "https://meals.example";
 const AUTH = `Basic ${btoa("household:correct horse")}`;
-const now = () => new Date("2026-11-25T02:30:00Z"); // 2026-11-24 in Los Angeles
 
 function household(overrides: Partial<Store> = {}): Store {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     rev: 4,
-    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: { fri: { kind: "out" } } },
     recipes: [{ id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] }],
-    preparations: [],
+    places: [],
+    weeks: [],
     ...overrides,
   };
 }
 
-function cooked(id: string, overrides: Partial<Preparation> = {}): Preparation {
-  return {
-    id,
-    recipeId: "tacos",
-    recipeNameAtTime: "Tacos",
-    preparedOn: "2026-11-24",
-    recordedAt: "2026-11-25T02:30:00Z",
-    ...overrides,
-  };
+/** One saved week with tacos on Monday; `place` tells one device's edit from another's. */
+function planned(place?: string): Week[] {
+  return [{ weekOf: "2026-11-23", days: { mon: { kind: "recipe", recipeId: "tacos" }, fri: { kind: "out", ...(place ? { place } : {}) } } }];
 }
 
 function webp(size = 64) {
@@ -51,7 +45,6 @@ function setup(initial: Store | null = household()) {
     media,
     user: "household",
     password: "correct horse",
-    now,
     mediaId: () => String((nextMediaId += 1)).padStart(32, "0"),
   };
   return { storage, media, handle: createHandler(options), options };
@@ -146,22 +139,31 @@ describe("GET /api/store", () => {
     expect(storage.current()).toEqual(damaged);
   });
 
-  it("still serves history after the household time zone moves a date into the future", async () => {
-    // Recorded as "today" in UTC; after switching to Los Angeles that date is tomorrow.
-    const stored = household({
+  it("serves a household saved by the earlier schema as the current one, and stores it that way on the next save", async () => {
+    const versionOne = {
+      schemaVersion: 1,
+      rev: 4,
       settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
-      preparations: [cooked("p1", { preparedOn: "2026-11-25" })],
-    });
-    const { handle } = setup(stored);
+      recipes: household().recipes,
+      preparations: [{ id: "p1", recipeId: "tacos", recipeNameAtTime: "Tacos", preparedOn: "2026-11-24", recordedAt: "2026-11-25T02:30:00Z" }],
+    };
+    const { handle, storage } = setup(versionOne as unknown as Store);
+    const upgraded = household({ weeks: [{ weekOf: "2026-11-23", days: { tue: { kind: "recipe", recipeId: "tacos" } } }] });
 
-    expect((await handle(request("/api/store"))).status).toBe(200);
+    const read = await handle(request("/api/store"));
+    expect(await read.json()).toEqual(upgraded);
+    // Reading alone rewrites nothing.
+    expect(storage.current()).toEqual(versionOne);
+
+    expect((await handle(put({ ...upgraded, places: ["Andy's Sushi"] }))).status).toBe(200);
+    expect(storage.current()).toEqual({ ...upgraded, places: ["Andy's Sushi"], rev: 5 });
   });
 });
 
 describe("PUT /api/store", () => {
   it("saves at the current revision, advances it, and archives the replaced revision", async () => {
     const { handle, storage } = setup();
-    const next = household({ preparations: [cooked("p1")] });
+    const next = household({ weeks: planned() });
 
     const response = await handle(put(next));
 
@@ -173,14 +175,14 @@ describe("PUT /api/store", () => {
 
   it("rejects a stale revision with the latest document and changes nothing", async () => {
     const { handle, storage } = setup();
-    await handle(put(household({ preparations: [cooked("first-tab")] })));
+    await handle(put(household({ weeks: planned("first-tab") })));
 
-    const response = await handle(put(household({ preparations: [cooked("stale-tab")] })));
+    const response = await handle(put(household({ weeks: planned("stale-tab") })));
 
     expect(response.status).toBe(409);
     const body = await response.json();
-    expect(body).toMatchObject({ code: "stale", store: { rev: 5, preparations: [{ id: "first-tab" }] } });
-    expect(storage.current()?.preparations.map((entry) => entry.id)).toEqual(["first-tab"]);
+    expect(body).toMatchObject({ code: "stale", store: { rev: 5, weeks: planned("first-tab") } });
+    expect(storage.current()?.weeks).toEqual(planned("first-tab"));
   });
 
   it("lets only one of two servers overwrite the same revision", async () => {
@@ -190,14 +192,14 @@ describe("PUT /api/store", () => {
     storage.alignNextReads(2);
 
     const responses = await Promise.all([
-      first(put(household({ preparations: [cooked("a")] }))),
-      second(put(household({ preparations: [cooked("b")] }))),
+      first(put(household({ weeks: planned("a") }))),
+      second(put(household({ weeks: planned("b") }))),
     ]);
 
     expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
     const winner = responses[0].status === 200 ? "a" : "b";
     const loser = await body(responses.find((response) => response.status === 409)!);
-    expect(storage.current()).toMatchObject({ rev: 5, preparations: [{ id: winner }] });
+    expect(storage.current()).toMatchObject({ rev: 5, weeks: planned(winner) });
     expect(loser.store).toEqual(storage.current());
   });
 
@@ -238,9 +240,9 @@ describe("PUT /api/store", () => {
     expect(loser.store).toEqual(storage.current());
   });
 
-  it("saves nothing when the backup fails, so a retry cannot duplicate a record", async () => {
+  it("saves nothing when the backup fails, and the same save succeeds on retry", async () => {
     const { handle, storage } = setup();
-    const next = household({ preparations: [cooked("p1")] });
+    const next = household({ weeks: planned() });
     storage.failNextBackup();
 
     const failed = await handle(put(next));
@@ -250,15 +252,15 @@ describe("PUT /api/store", () => {
 
     const retried = await handle(put(next));
     expect(retried.status).toBe(200);
-    expect(storage.current()?.preparations).toEqual([cooked("p1")]);
+    expect(storage.current()).toEqual({ ...next, rev: 5 });
   });
 
   it("tolerates archiving one revision twice", async () => {
     const { handle, storage, options } = setup();
     await storage.backup(household());
 
-    expect((await createHandler(options)(put(household({ preparations: [cooked("p1")] })))).status).toBe(200);
-    expect((await handle(put(household({ rev: 5, preparations: [cooked("p1"), cooked("p2")] })))).status).toBe(200);
+    expect((await createHandler(options)(put(household({ weeks: planned() })))).status).toBe(200);
+    expect((await handle(put(household({ rev: 5, weeks: planned("second") })))).status).toBe(200);
     expect([...storage.backups.keys()]).toEqual([4, 5]);
   });
 
@@ -266,7 +268,7 @@ describe("PUT /api/store", () => {
     const { handle, storage } = setup();
     const invalid = household({
       recipes: [{ ...household().recipes[0], name: "" }],
-      preparations: [cooked("p1", { recipeId: "pasta" })],
+      weeks: [{ weekOf: "2026-11-23", days: { mon: { kind: "recipe", recipeId: "pasta" } } }],
     });
 
     const response = await handle(put(invalid));
@@ -274,24 +276,23 @@ describe("PUT /api/store", () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
       code: "invalid",
-      details: ["recipes[0].name: is required.", "preparations[0].recipeId: must refer to a recipe in the catalog."],
+      details: ["recipes[0].name: is required.", "weeks[0].days.mon.recipeId: must refer to a recipe in the catalog."],
     });
     expect(storage.current()).toEqual(household());
   });
 
-  it("rejects a preparation dated after the household's today", async () => {
-    const { handle } = setup();
+  it("saves a plan for a week that has not happened yet", async () => {
+    const { handle, storage } = setup();
+    const future = household({ weeks: [{ weekOf: "2031-03-03", days: { sun: { kind: "recipe", recipeId: "tacos" } } }] });
 
-    const response = await handle(put(household({ preparations: [cooked("p1", { preparedOn: "2026-11-25" })] })));
-
-    expect(response.status).toBe(400);
-    expect((await body(response)).details).toEqual(["preparations[0].preparedOn: must not be after today (2026-11-24)."]);
+    expect((await handle(put(future))).status).toBe(200);
+    expect(storage.current()).toEqual({ ...future, rev: 5 });
   });
 
   it("rejects other schema versions, malformed JSON, and oversized bodies", async () => {
     const { handle, storage } = setup();
 
-    const version = await handle(put({ ...household(), schemaVersion: 2 }));
+    const version = await handle(put({ ...household(), schemaVersion: 3 }));
     expect(version.status).toBe(400);
     expect(await version.json()).toMatchObject({ code: "incompatible-version" });
 
@@ -310,7 +311,7 @@ describe("PUT /api/store", () => {
   ])("refuses a write %s", async (_label, headers) => {
     const { handle, storage } = setup();
 
-    const response = await handle(put(household({ preparations: [cooked("p1")] }), headers));
+    const response = await handle(put(household({ weeks: planned() }), headers));
 
     expect(response.status).toBe(403);
     expect(storage.current()).toEqual(household());

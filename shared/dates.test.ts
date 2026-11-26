@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarDateInTimeZone, daysBetween, isCalendarDate, isTimeZone, isUtcTimestamp } from "./dates.ts";
+import { addDays, dateOfWeekday, weekdayOf, weekStart, calendarDateInTimeZone, daysBetween, isCalendarDate, isTimeZone, isUtcTimestamp } from "./dates.ts";
 
 describe("isCalendarDate", () => {
   it("accepts real dates, including leap days", () => {
@@ -69,5 +69,29 @@ describe("daysBetween", () => {
     expect(daysBetween("2026-03-07", "2026-03-09")).toBe(2);
     expect(daysBetween("2028-02-28", "2028-03-01")).toBe(2);
     expect(daysBetween("2026-11-25", "2026-11-24")).toBe(-1);
+  });
+});
+
+describe("planning weeks", () => {
+  // 2026-11-23 is a Monday.
+  it("names the weekday of a date", () => {
+    expect(["2026-11-23", "2026-11-27", "2026-11-28", "2026-11-29"].map(weekdayOf)).toEqual(["mon", "fri", "sat", "sun"]);
+  });
+
+  it("starts every week on its Monday, including for a Sunday", () => {
+    expect(weekStart("2026-11-23")).toBe("2026-11-23");
+    expect(weekStart("2026-11-26")).toBe("2026-11-23");
+    expect(weekStart("2026-11-29")).toBe("2026-11-23");
+    expect(weekStart("2026-11-30")).toBe("2026-11-30");
+    expect(weekStart("2027-01-01")).toBe("2026-12-28");
+  });
+
+  it("finds the date of each weekday, across month ends, leap days, and clock changes", () => {
+    expect(dateOfWeekday("2026-11-30", "mon")).toBe("2026-11-30");
+    expect(dateOfWeekday("2026-11-30", "sun")).toBe("2026-12-06");
+    expect(dateOfWeekday("2028-02-28", "wed")).toBe("2028-03-01");
+    // Clocks change on 2026-03-08 and 2026-11-01 in the United States.
+    expect(addDays("2026-03-07", 2)).toBe("2026-03-09");
+    expect(addDays("2026-11-02", -7)).toBe("2026-10-26");
   });
 });

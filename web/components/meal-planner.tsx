@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Sparkles, UtensilsCrossed } from "lucide-react";
-import type { Recipe, Store } from "@shared/types.ts";
+import { CalendarDays, ChevronLeft, ChevronRight, RefreshCw, Save, UtensilsCrossed } from "lucide-react";
+import { addDays, dateOfWeekday, weekStart } from "@shared/dates.ts";
+import { weekdays, type Dinner, type Recipe, type Store, type Weekday } from "@shared/types.ts";
 import { AppMenu } from "@/components/app-menu";
-import { CookedDialog } from "@/components/cooked-dialog";
-import { MealCard } from "@/components/meal-card";
+import { DayCard, type DayDinner } from "@/components/day-card";
+import { DinnerDialog } from "@/components/dinner-dialog";
 import { RecipeDetailsDialog } from "@/components/recipe-details-dialog";
 import { RecipeDialog } from "@/components/recipe-dialog";
 import { Button } from "@/components/ui/button";
 import { useHouseholdToday } from "@/hooks/use-household-today";
 import { useMealPlannerTools } from "@/hooks/use-meal-planner-tools";
-import { activeRecipes, addPreparation, describeLastCooked, lastPreparedByRecipe, type PreparationDetails } from "@/lib/history";
+import { activeRecipes, describeLastCooked, formatCalendarDate, lastCookedByRecipe, lastPlannedByRecipe, pastWeeks } from "@/lib/history";
 import { clearDeviceData, downloadJson, PLAN_STORAGE_KEY } from "@/lib/device-data";
 import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
 import { prepareImage } from "@/lib/image";
-import { isWithinCooldown, limitConflicts, PLAN_SIZE, selectPlan, type PlanLimit } from "@/lib/meal-selection";
+import { isWithinCooldown, limitConflicts, type PlanLimit } from "@/lib/meal-selection";
 import {
   addRecipe,
   archivedRecipes,
@@ -24,18 +25,30 @@ import {
   updateRecipe,
   type RecipeForm,
 } from "@/lib/recipes";
+import {
+  addPlace,
+  draftWeek,
+  findWeek,
+  planningWeek,
+  recipesOn,
+  sameDinner,
+  saveWeek,
+  setDinner,
+  setDraftDinner,
+  setDraftLock,
+  setUsualDinner,
+  shuffledDays,
+  shuffleDraft,
+  suggestDinner,
+  SUGGESTED_DAYS,
+  weekdayNames,
+  type WeekDraft,
+} from "@/lib/week-plan";
 import { version } from "@/package.json";
 
-const STORAGE_KEY = PLAN_STORAGE_KEY;
 const STORAGE_TTL_MS = 60 * 60 * 1000;
 
-type StoredPlan = {
-  mealIds: string[];
-  lockedIds: string[];
-  /** Suggestions that were picked despite being cooked recently, because nothing else fit. */
-  repeatIds?: string[];
-  cachedAt: number;
-};
+type StoredDraft = WeekDraft & { cachedAt: number };
 
 const limitDescriptions: Record<PlanLimit, string> = {
   hard: "more than one hard meal",
@@ -44,46 +57,38 @@ const limitDescriptions: Record<PlanLimit, string> = {
 };
 
 type MealPlannerProps = {
-  /** The loaded household. Suggestions and locks stay on this device; only cooking records are saved to it. */
+  /** The loaded household. A week's plan stays on this device as a draft until it is saved. */
   store: Store;
 };
 
-function readStoredPlan(meals: Recipe[]): {
-  plan?: string[];
-  lockedIds: Set<string>;
-  repeatIds?: string[];
-  cachedAt?: number;
-} {
+/** The unsaved plan this device was working on, if it is recent, for this week, and still makes sense. */
+function readStoredDraft(store: Store, weekOf: string): StoredDraft | null {
   try {
-    const navigation = performance.getEntriesByType("navigation")[0] as
-      | PerformanceNavigationTiming
-      | undefined;
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    // An explicit reload asks for fresh suggestions.
     if (navigation?.type === "reload") {
-      localStorage.removeItem(STORAGE_KEY);
-      return { lockedIds: new Set() };
+      localStorage.removeItem(PLAN_STORAGE_KEY);
+      return null;
     }
 
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return { lockedIds: new Set() };
+    const stored = localStorage.getItem(PLAN_STORAGE_KEY);
+    if (!stored) return null;
 
-    const parsed = JSON.parse(stored) as StoredPlan;
-    if (!parsed.cachedAt || Date.now() - parsed.cachedAt >= STORAGE_TTL_MS) {
-      localStorage.removeItem(STORAGE_KEY);
-      return { lockedIds: new Set() };
+    const parsed = JSON.parse(stored) as StoredDraft;
+    const fresh = Boolean(parsed.cachedAt) && Date.now() - parsed.cachedAt < STORAGE_TTL_MS;
+    const dinners = Object.values(parsed.days);
+    // A draft naming a recipe that has since gone is dropped whole, along with its locks.
+    const intact = dinners.every(
+      (dinner) => dinner.kind === "out" || store.recipes.some((recipe) => recipe.id === dinner.recipeId),
+    );
+    if (!fresh || parsed.weekOf !== weekOf || !intact || !Array.isArray(parsed.lockedDays) || !Array.isArray(parsed.repeatIds)) {
+      localStorage.removeItem(PLAN_STORAGE_KEY);
+      return null;
     }
-
-    const restoredPlan = parsed.mealIds.filter((id) => meals.some((meal) => meal.id === id));
-    // Locks belong to the plan they were set on, so they are dropped with a plan that cannot be restored.
-    if (restoredPlan.length !== PLAN_SIZE) return { lockedIds: new Set(), cachedAt: parsed.cachedAt };
-    return {
-      plan: restoredPlan,
-      lockedIds: new Set(parsed.lockedIds),
-      repeatIds: Array.isArray(parsed.repeatIds) ? parsed.repeatIds : [],
-      cachedAt: parsed.cachedAt,
-    };
+    return parsed;
   } catch {
-    localStorage.removeItem(STORAGE_KEY);
-    return { lockedIds: new Set() };
+    localStorage.removeItem(PLAN_STORAGE_KEY);
+    return null;
   }
 }
 
@@ -92,23 +97,20 @@ export function MealPlanner({ store }: MealPlannerProps) {
   const { offline, save } = useHouseholdState();
   const meals = useMemo(() => activeRecipes(store), [store]);
   const today = useHouseholdToday(store.settings.timeZone);
-  const lastPrepared = useMemo(() => lastPreparedByRecipe(store.preparations), [store.preparations]);
-
   const cooldownDays = store.settings.repeatCooldownDays;
 
-  const [stored] = useState(() => readStoredPlan(meals));
-  // The plan holds IDs so a renamed recipe shows its new name and keeps its slot and lock. It is
-  // chosen once from the history known at that moment; later history changes update the labels
-  // but never reshuffle what is on screen.
-  const [suggestion, setSuggestion] = useState(() => {
-    if (stored.plan) return { mealIds: stored.plan, repeatIds: stored.repeatIds ?? [] };
-    const picked = selectPlan(meals, { today, cooldownDays, lastPrepared });
-    return { mealIds: picked.meals.map((meal) => meal.id), repeatIds: picked.recentRepeatIds };
-  });
-  const planIds = suggestion.mealIds;
-  const [lockedIds, setLockedIds] = useState<Set<string>>(stored.lockedIds);
-  const [cachedAt] = useState(() => stored.cachedAt ?? Date.now());
-  const [cooking, setCooking] = useState<Recipe | null>(null);
+  const [weekOf, setWeekOf] = useState(() => planningWeek(today));
+  // The draft is chosen once from the history known at that moment; later changes to the
+  // household update its labels but never reshuffle what is on screen.
+  const [draft, setDraft] = useState<StoredDraft>(
+    () => readStoredDraft(store, weekOf) ?? { ...draftWeek(store, weekOf, today), cachedAt: Date.now() },
+  );
+  const saved = findWeek(store, weekOf);
+  const days = saved ? saved.days : draft.days;
+  const isDraft = !saved;
+
+  const [choosing, setChoosing] = useState<Weekday | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
   // Dialogs are tracked by recipe ID so they follow a rename and close if the recipe goes away.
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
@@ -117,49 +119,90 @@ export function MealPlanner({ store }: MealPlannerProps) {
   const editing = editingId === null || editingId === "new" ? undefined : store.recipes.find((recipe) => recipe.id === editingId);
   const menuButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<Element | null>(null);
-  const catalogIds = useMemo(() => new Set(meals.map((meal) => meal.id)), [meals]);
-  const plan = useMemo(
-    () => planIds.map((id) => meals.find((meal) => meal.id === id)).filter((meal): meal is Recipe => Boolean(meal)),
-    [meals, planIds],
+  const canSave = !offline && save !== "conflict";
+
+  // "Last cooked" on a day's card looks back from the week being planned; elsewhere, from today.
+  const lastBeforeWeek = useMemo(() => lastPlannedByRecipe(store.weeks, weekOf), [store.weeks, weekOf]);
+  const lastCooked = useMemo(() => lastCookedByRecipe(store.weeks, today), [store.weeks, today]);
+  const historyCount = useMemo(
+    () => pastWeeks(store.weeks, today).reduce((total, week) => total + week.dinners.length, 0),
+    [store.weeks, today],
   );
-  const canRecord = !offline && save !== "conflict";
-  const lockedMeals = useMemo(() => plan.filter((meal) => lockedIds.has(meal.id)), [lockedIds, plan]);
-  const lockConflicts = useMemo(() => limitConflicts(lockedMeals), [lockedMeals]);
-  // A fallback pick stops being a repeat if the record that made it one is corrected or removed.
+  const weekRecipes = useMemo(() => recipesOn(store, days), [days, store]);
+  const conflicts = useMemo(() => limitConflicts(weekRecipes), [weekRecipes]);
+  // A fallback pick stops being a repeat if the plan that made it one is changed.
   const repeatIds = useMemo(
-    () =>
-      new Set(suggestion.repeatIds.filter((id) => isWithinCooldown(lastPrepared.get(id), today, cooldownDays))),
-    [cooldownDays, lastPrepared, suggestion.repeatIds, today],
+    () => new Set(isDraft ? draft.repeatIds.filter((id) => isWithinCooldown(lastBeforeWeek.get(id), weekOf, cooldownDays)) : []),
+    [cooldownDays, draft.repeatIds, isDraft, lastBeforeWeek, weekOf],
   );
-  const shownRepeats = plan.filter((meal) => repeatIds.has(meal.id));
+  const shownRepeats = weekRecipes.filter((recipe) => repeatIds.has(recipe.id));
+  const unfilled = isDraft && weekOf >= weekStart(today)
+    ? SUGGESTED_DAYS.filter((day) => !draft.days[day] && !draft.lockedDays.includes(day))
+    : [];
 
   useEffect(() => {
-    const stored: StoredPlan = {
-      mealIds: planIds,
-      lockedIds: [...lockedIds],
-      repeatIds: suggestion.repeatIds,
-      cachedAt,
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-  }, [cachedAt, lockedIds, planIds, suggestion.repeatIds]);
+    // Once the week is saved the household holds the plan, and the device's draft is finished with.
+    if (saved) localStorage.removeItem(PLAN_STORAGE_KEY);
+    else if (draft.weekOf === weekOf) localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify(draft));
+  }, [draft, saved, weekOf]);
 
-  const handleRefresh = useCallback(() => {
-    const picked = selectPlan(meals, { today, cooldownDays, lastPrepared, current: plan, lockedIds });
-    setSuggestion({
-      mealIds: picked.meals.map((meal) => meal.id),
-      // A locked fallback pick keeps its mark; unlocked ones were just replaced.
-      repeatIds: [...suggestion.repeatIds.filter((id) => lockedIds.has(id)), ...picked.recentRepeatIds],
-    });
-  }, [cooldownDays, lastPrepared, lockedIds, meals, plan, suggestion.repeatIds, today]);
+  const showWeek = useCallback(
+    (next: string) => {
+      setWeekOf(next);
+      setPlanError(null);
+      if (!findWeek(store, next)) setDraft({ ...draftWeek(store, next, today), cachedAt: Date.now() });
+    },
+    [store, today],
+  );
 
-  // The record's ID and timestamp are fixed when the form is submitted, so a retried save
-  // carries the same record instead of adding another.
-  const handleCookedSubmit = useCallback(
-    (recipe: Recipe, details: PreparationDetails) => {
-      const operation = { id: crypto.randomUUID(), recordedAt: new Date().toISOString() };
-      return client.update((current) => addPreparation(current, recipe, details, operation));
+  /** Save a household change made from the planning screen, reporting a refusal next to the plan. */
+  const change = useCallback(
+    async (edit: (current: Store) => Store) => {
+      setPlanError(null);
+      const result = await client.update(edit);
+      // An unconfirmed save stays pending on this device; the save status explains and offers a retry.
+      if (!result.ok && result.reason !== "unsaved") setPlanError(result.errors[0] ?? "That change could not be saved.");
     },
     [client],
+  );
+
+  // Suggestions are for weeks still to be eaten; a week already over is filled in by hand.
+  const isPastWeek = weekOf < weekStart(today);
+  const handleShuffle = useCallback(() => {
+    if (!isPastWeek) setDraft((current) => ({ ...current, ...shuffleDraft(store, current) }));
+  }, [isPastWeek, store]);
+
+  const handleSavePlan = useCallback(() => void change((current) => saveWeek(current, weekOf, draft.days)), [change, draft.days, weekOf]);
+
+  /** Set one day's dinner: straight to the household for a saved week, otherwise in the draft. */
+  const applyDinner = useCallback(
+    (day: Weekday, dinner: Dinner | undefined) => {
+      const place = dinner?.kind === "out" ? dinner.place : undefined;
+      if (saved) {
+        void change((current) => setDinner(place ? addPlace(current, place) : current, weekOf, day, dinner));
+      } else {
+        setDraft((current) => ({ ...current, ...setDraftDinner(current, day, dinner) }));
+        // A new place is remembered straight away, whether or not this plan ends up saved.
+        if (place && canSave && !store.places.includes(place)) void change((current) => addPlace(current, place));
+      }
+      setChoosing(null);
+    },
+    [canSave, change, saved, store.places, weekOf],
+  );
+
+  const handleSuggest = useCallback(
+    (day: Weekday) => {
+      const suggestion = suggestDinner(store, weekOf, days, day);
+      if (!suggestion || sameDinner(suggestion, days[day])) return false;
+      applyDinner(day, suggestion);
+      return true;
+    },
+    [applyDinner, days, store, weekOf],
+  );
+
+  const handleUsualChange = useCallback(
+    (day: Weekday, usual: boolean) => void change((current) => setUsualDinner(current, day, usual ? days[day] : undefined)),
+    [change, days],
   );
 
   // The recipe dialogs open from controls that may be gone by the time they close (a menu item,
@@ -237,28 +280,50 @@ export function MealPlanner({ store }: MealPlannerProps) {
   }, [save, store]);
   const handleClearDevice = useCallback(() => clearDeviceData(client), [client]);
 
-  const handleLockChange = useCallback((mealId: string, locked: boolean) => {
-    setLockedIds((current) => {
-      const next = new Set(current);
-      if (locked) next.add(mealId);
-      else next.delete(mealId);
-      return next;
-    });
+  const handleLockChange = useCallback((day: Weekday, locked: boolean) => {
+    setDraft((current) => ({ ...current, ...setDraftLock(current, day, locked) }));
   }, []);
 
-  const handleSetLocks = useCallback((mealIds: string[]) => {
-    setLockedIds(new Set(mealIds));
+  const handleSetLocks = useCallback((lockedDays: Weekday[]) => {
+    setDraft((current) => ({ ...current, lockedDays: weekdays.filter((day) => lockedDays.includes(day)) }));
   }, []);
+
+  const dinnerOn = useCallback(
+    (day: Weekday): DayDinner => {
+      const dinner = days[day];
+      if (!dinner) return null;
+      if (dinner.kind === "out") return dinner;
+      const recipe = store.recipes.find((entry) => entry.id === dinner.recipeId);
+      return recipe ? { kind: "recipe", recipe } : { kind: "missing" };
+    },
+    [days, store.recipes],
+  );
 
   useMealPlannerTools({
-    plan,
-    lockedIds,
-    lastPrepared,
-    repeatIds,
-    catalogIds,
-    onShuffle: handleRefresh,
+    weekOf,
+    saved: !isDraft,
+    days: weekdays.map((day) => {
+      const dinner = dinnerOn(day);
+      return {
+        day,
+        date: dateOfWeekday(weekOf, day),
+        dinner:
+          dinner?.kind === "recipe"
+            ? { kind: "recipe" as const, recipeId: dinner.recipe.id, name: dinner.recipe.name }
+            : dinner?.kind === "out"
+              ? { kind: "out" as const, place: dinner.place ?? null }
+              : null,
+        locked: isDraft && draft.lockedDays.includes(day),
+      };
+    }),
+    onShuffle: handleShuffle,
     onSetLocks: handleSetLocks,
   });
+
+  const currentWeek = planningWeek(today);
+  const weekLabel = `${formatCalendarDate(weekOf, today, "short")} – ${formatCalendarDate(addDays(weekOf, 6), today, "short")}`;
+  const weekName = weekOf === weekStart(today) ? "This week" : weekOf === addDays(weekStart(today), 7) ? "Next week" : "Week of";
+  const canShuffle = isDraft && !isPastWeek && shuffledDays(draft).length > 0;
 
   return (
     <main className="min-h-screen overflow-hidden bg-[#f7eee8] text-[#321827]">
@@ -272,102 +337,160 @@ export function MealPlanner({ store }: MealPlannerProps) {
             </span>
             <div>
               <p className="font-serif text-xl font-bold tracking-[-0.03em]">Recipe Picker</p>
-              <p className="text-sm text-[#765d68]">This week&apos;s dinner plan</p>
+              <p className="text-sm text-[#765d68]">The week&apos;s dinner plan</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="hidden rounded-full border border-[#d7bbb4] bg-white/45 px-4 py-2 text-sm font-semibold text-[#765d68] backdrop-blur sm:block">
-              {lockedMeals.length} of {PLAN_SIZE} saved
-            </span>
-            <AppMenu
-              recipes={meals}
-              archived={archived}
-              menuButton={menuButton}
-              lastPrepared={lastPrepared}
-              preparationCount={store.preparations.length}
-              today={today}
-              canRecord={canRecord}
-              onCooked={setCooking}
-              onView={handleView}
-              onEdit={handleEdit}
-              onAdd={handleAdd}
-              onRestore={handleRestore}
-              hasUnsavedChanges={save !== "saved"}
-              onExport={handleExport}
-              onClearDevice={handleClearDevice}
-            />
-          </div>
+          <AppMenu
+            recipes={meals}
+            archived={archived}
+            menuButton={menuButton}
+            lastCooked={lastCooked}
+            historyCount={historyCount}
+            placeCount={store.places.length}
+            today={today}
+            canSave={canSave}
+            onOpenWeek={showWeek}
+            onView={handleView}
+            onEdit={handleEdit}
+            onAdd={handleAdd}
+            onRestore={handleRestore}
+            hasUnsavedChanges={save !== "saved"}
+            onExport={handleExport}
+            onClearDevice={handleClearDevice}
+          />
         </header>
 
         <section className="mb-8 grid items-end gap-6 lg:grid-cols-[1fr_auto]">
           <div className="max-w-3xl">
-            <p className="mb-3 flex items-center gap-2 text-sm font-bold uppercase tracking-[0.16em] text-[#9b4e5b]">
-              <Sparkles aria-hidden="true" className="size-4" />
-              Four balanced picks
-            </p>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label="Previous week"
+                onClick={() => showWeek(addDays(weekOf, -7))}
+                className="size-11 rounded-2xl border-[#d7bbb4] bg-white/55 text-[#573344] hover:bg-white/80"
+              >
+                <ChevronLeft aria-hidden="true" className="size-5" />
+              </Button>
+              <p aria-live="polite" className="flex items-center gap-2 px-1 text-sm font-bold uppercase tracking-[0.14em] text-[#9b4e5b]">
+                <CalendarDays aria-hidden="true" className="size-4" />
+                {weekName} · {weekLabel}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label="Next week"
+                onClick={() => showWeek(addDays(weekOf, 7))}
+                className="size-11 rounded-2xl border-[#d7bbb4] bg-white/55 text-[#573344] hover:bg-white/80"
+              >
+                <ChevronRight aria-hidden="true" className="size-5" />
+              </Button>
+              {weekOf !== currentWeek && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => showWeek(currentWeek)}
+                  className="h-11 rounded-2xl px-3 text-sm font-bold text-[#8d4050] hover:bg-white/60 hover:text-[#753344]"
+                >
+                  Back to the week we&apos;re planning
+                </Button>
+              )}
+            </div>
             <h1 className="text-balance font-serif text-[clamp(2.8rem,7vw,5.8rem)] font-semibold leading-[0.9] tracking-[-0.055em]">
               Dinner, decided.
             </h1>
-            <p className="mt-5 max-w-xl text-base leading-7 text-[#6c5260] sm:text-lg">
-              Lock the meals you want to keep, then shuffle the rest. We&apos;ll balance cuisine, effort, and household favorites.
+            <p role="status" className="mt-5 max-w-xl text-base leading-7 text-[#6c5260] sm:text-lg">
+              {isDraft
+                ? weekOf < weekStart(today)
+                  ? "No plan was saved for this week. Fill in what you had, then save it."
+                  : "Not saved yet. Keep the meals you want, shuffle the rest, then save the plan for the household."
+                : save === "saved"
+                  ? "This plan is saved for the household. Change any day and it saves straight away."
+                  : save === "saving"
+                    ? "Saving this plan for the household…"
+                    : "This plan is on this device but has not reached the household yet."}
             </p>
           </div>
 
-          <Button
-            type="button"
-            size="lg"
-            onClick={handleRefresh}
-            className="h-14 w-full rounded-2xl bg-[#8d4050] px-6 text-base font-bold text-white shadow-[0_14px_30px_-14px_rgba(83,32,51,0.8)] hover:bg-[#753344] lg:w-auto"
-          >
-            <RefreshCw aria-hidden="true" className="size-5" />
-            Shuffle unlocked meals
-          </Button>
+          {isDraft && (
+            <div className="flex flex-col gap-2 sm:flex-row lg:flex-col">
+              <Button
+                type="button"
+                size="lg"
+                disabled={!canSave}
+                onClick={handleSavePlan}
+                className="h-14 w-full rounded-2xl bg-[#8d4050] px-6 text-base font-bold text-white shadow-[0_14px_30px_-14px_rgba(83,32,51,0.8)] hover:bg-[#753344] lg:w-auto"
+              >
+                <Save aria-hidden="true" className="size-5" />
+                Save this week&apos;s plan
+              </Button>
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                disabled={!canShuffle}
+                onClick={handleShuffle}
+                className="h-14 w-full rounded-2xl border-[#d7bbb4] bg-white/70 px-6 text-base font-bold text-[#8d4050] hover:bg-white hover:text-[#753344] lg:w-auto"
+              >
+                <RefreshCw aria-hidden="true" className="size-5" />
+                Shuffle unlocked meals
+              </Button>
+            </div>
+          )}
         </section>
 
-        <section aria-label="Weekly meal suggestions" className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-          {plan.map((meal, index) => (
-            <MealCard
-              key={`${index}-${meal.id}`}
-              meal={meal}
-              index={index}
-              locked={lockedIds.has(meal.id)}
-              lastCooked={describeLastCooked(lastPrepared.get(meal.id), today)}
-              recentRepeat={repeatIds.has(meal.id)}
-              canRecord={canRecord}
-              onLockChange={handleLockChange}
-              onCooked={setCooking}
-              onView={handleView}
-            />
-          ))}
+        {planError && (
+          <p role="alert" className="mb-5 rounded-xl bg-[#fbe9e7] px-4 py-3 text-sm font-medium text-[#8a2333]">
+            {planError}
+          </p>
+        )}
+
+        <section aria-label="Dinner plan for the week" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {weekdays.map((day) => {
+            const dinner = dinnerOn(day);
+            const date = dateOfWeekday(weekOf, day);
+            const recipeId = dinner?.kind === "recipe" ? dinner.recipe.id : undefined;
+            return (
+              <DayCard
+                key={day}
+                dayName={weekdayNames[day]}
+                dateLabel={formatCalendarDate(date, today, "short")}
+                isToday={date === today}
+                dinner={dinner}
+                lock={isDraft ? { locked: draft.lockedDays.includes(day), onChange: (locked) => handleLockChange(day, locked) } : undefined}
+                lastCooked={recipeId ? describeLastCooked(lastBeforeWeek.get(recipeId), today) : undefined}
+                recentRepeat={recipeId !== undefined && repeatIds.has(recipeId)}
+                usual={days[day] !== undefined && sameDinner(days[day], store.settings.usualDinners[day])}
+                canSave={canSave}
+                onUsualChange={(usual) => handleUsualChange(day, usual)}
+                onChange={() => setChoosing(day)}
+                onView={handleView}
+              />
+            );
+          })}
         </section>
 
         <div className="mx-auto mt-6 max-w-2xl space-y-2 text-pretty text-center text-sm text-[#765d68] empty:hidden">
-          {plan.length < planIds.length && (
+          {unfilled.length > 0 && (
             <p>
-              {planIds.length - plan.length === 1 ? "A meal in this plan is" : "Some meals in this plan are"} no longer
-              in your recipes. Shuffle to fill the gap.
-            </p>
-          )}
-          {plan.length === planIds.length && plan.length < PLAN_SIZE && (
-            <p>
-              {plan.length === 0 && meals.length === 0
+              {meals.length === 0
                 ? "There are no recipes to suggest yet."
-                : meals.length < PLAN_SIZE
-                  ? "There are not enough recipes to fill four nights."
-                  : `Only ${plan.length} of your recipes fit together. A plan has at most one hard meal, one meal that someone dislikes, and one meal from each cuisine other than American.`}
+                : "There were not enough recipes that fit together to fill every night. A week has at most one hard meal, one meal that someone dislikes, and one meal from each cuisine other than American."}
             </p>
           )}
           {shownRepeats.length > 0 && (
             <p>
               {new Intl.ListFormat("en-US").format(shownRepeats.map((meal) => meal.name))}{" "}
-              {shownRepeats.length === 1 ? "was" : "were"} cooked in the last {cooldownDays} days. There were not
-              enough other meals to fill the plan.
+              {shownRepeats.length === 1 ? "was" : "were"} cooked in the {cooldownDays} days before this week. There were
+              not enough other meals to fill the plan.
             </p>
           )}
-          {lockConflicts.length > 0 && (
+          {conflicts.length > 0 && (
             <p>
-              The meals you kept include {new Intl.ListFormat("en-US").format(lockConflicts.map((limit) => limitDescriptions[limit]))}
-              . They stay until you unlock them; shuffling will not add to it.
+              This week includes {new Intl.ListFormat("en-US").format(conflicts.map((limit) => limitDescriptions[limit]))}.
+              {isDraft ? " Shuffling will not add to it." : ""}
             </p>
           )}
         </div>
@@ -375,12 +498,26 @@ export function MealPlanner({ store }: MealPlannerProps) {
         <footer className="mt-10 pb-16 text-center text-xs text-[#765d68]">Recipe Picker v{version}</footer>
       </div>
 
+      {choosing && (
+        <DinnerDialog
+          key={choosing}
+          dayName={weekdayNames[choosing]}
+          dateLabel={formatCalendarDate(dateOfWeekday(weekOf, choosing), today)}
+          current={days[choosing]}
+          recipes={meals}
+          places={store.places}
+          lastCooked={lastCooked}
+          today={today}
+          onChoose={(dinner) => applyDinner(choosing, dinner)}
+          onSuggest={() => handleSuggest(choosing)}
+          onClose={() => setChoosing(null)}
+        />
+      )}
+
       {viewing && (
         <RecipeDetailsDialog
           recipe={viewing}
-          lastCooked={describeLastCooked(lastPrepared.get(viewing.id), today)}
-          canRecord={canRecord && viewing.archivedAt === undefined}
-          onCooked={setCooking}
+          lastCooked={describeLastCooked(lastCooked.get(viewing.id), today)}
           onEdit={handleEdit}
           onClose={() => setViewingId(null)}
           onCloseAutoFocus={returnFocus}
@@ -392,24 +529,12 @@ export function MealPlanner({ store }: MealPlannerProps) {
           key={editingId}
           recipe={editing}
           recipes={store.recipes}
-          canSave={canRecord}
+          canSave={canSave}
           onUploadPhoto={handleUploadPhoto}
           onSubmit={handleRecipeSubmit}
           onArchive={editing && editing.archivedAt === undefined ? handleArchive : undefined}
           onClose={() => setEditingId(null)}
           onCloseAutoFocus={returnFocus}
-        />
-      )}
-
-      {cooking && (
-        <CookedDialog
-          key={cooking.id}
-          title="Cooked this"
-          recipeName={cooking.name}
-          today={today}
-          submitLabel="Save to history"
-          onSubmit={(details) => handleCookedSubmit(cooking, details)}
-          onClose={() => setCooking(null)}
         />
       )}
     </main>

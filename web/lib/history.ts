@@ -1,19 +1,32 @@
-import { daysBetween } from "@shared/dates.ts";
-import type { Preparation, Recipe, Store } from "@shared/types.ts";
+import { addDays, dateOfWeekday, daysBetween } from "@shared/dates.ts";
+import { weekdays, type Dinner, type Recipe, type Store, type Week, type Weekday } from "@shared/types.ts";
 
 /** Recipes offered for suggestions and the everyday catalog. Archived ones stay in history only. */
 export function activeRecipes(store: Store): Recipe[] {
   return store.recipes.filter((recipe) => recipe.archivedAt === undefined);
 }
 
-/** The most recent `preparedOn` date for each recipe that has been cooked. */
-export function lastPreparedByRecipe(preparations: readonly Preparation[]) {
+/**
+ * The latest date each recipe is on the plan, counting only days before `before`. A planned
+ * dinner is taken as cooked, so this is "last cooked" as of that date.
+ */
+export function lastPlannedByRecipe(weeks: readonly Week[], before: string) {
   const latest = new Map<string, string>();
-  for (const { recipeId, preparedOn } of preparations) {
-    const known = latest.get(recipeId);
-    if (known === undefined || preparedOn > known) latest.set(recipeId, preparedOn);
+  for (const week of weeks) {
+    for (const day of weekdays) {
+      const dinner = week.days[day];
+      if (dinner?.kind !== "recipe") continue;
+      const date = dateOfWeekday(week.weekOf, day);
+      const known = latest.get(dinner.recipeId);
+      if (date < before && (known === undefined || date > known)) latest.set(dinner.recipeId, date);
+    }
   }
   return latest;
+}
+
+/** Last cooked as of today, with today's own dinner included. */
+export function lastCookedByRecipe(weeks: readonly Week[], today: string) {
+  return lastPlannedByRecipe(weeks, addDays(today, 1));
 }
 
 /** Format a `YYYY-MM-DD` calendar date without shifting it through a time zone. */
@@ -27,82 +40,32 @@ export function formatCalendarDate(date: string, today: string, style: "short" |
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-export function describeLastCooked(lastPreparedOn: string | undefined, today: string) {
-  if (lastPreparedOn === undefined) return "Not cooked yet";
-  const days = daysBetween(lastPreparedOn, today);
-  if (days <= 0) return "Cooked today";
+export function describeLastCooked(lastOn: string | undefined, today: string) {
+  if (lastOn === undefined) return "Not cooked yet";
+  const days = daysBetween(lastOn, today);
+  if (days < 0) return `Planned for ${formatCalendarDate(lastOn, today, "short")}`;
+  if (days === 0) return "Cooked today";
   if (days === 1) return "Cooked yesterday";
   if (days < 14) return `Cooked ${days} days ago`;
-  return `Last cooked ${formatCalendarDate(lastPreparedOn, today, "short")}`;
+  return `Last cooked ${formatCalendarDate(lastOn, today, "short")}`;
 }
 
-export type HistoryDay = { date: string; preparations: Preparation[] };
+export type PastDinner = { day: Weekday; date: string; dinner: Dinner };
+export type PastWeek = { weekOf: string; dinners: PastDinner[] };
 
-/** Preparations grouped by day, newest day first; within a day, most recently recorded first. */
-export function groupByDay(preparations: readonly Preparation[], recipeId?: string): HistoryDay[] {
-  const days = new Map<string, Preparation[]>();
-  for (const preparation of preparations) {
-    if (recipeId !== undefined && preparation.recipeId !== recipeId) continue;
-    const day = days.get(preparation.preparedOn) ?? [];
-    day.push(preparation);
-    days.set(preparation.preparedOn, day);
-  }
-  return [...days.entries()]
-    .sort(([a], [b]) => (a < b ? 1 : -1))
-    .map(([date, entries]) => ({
-      date,
-      preparations: entries.sort((a, b) => (a.recordedAt < b.recordedAt ? 1 : a.recordedAt > b.recordedAt ? -1 : 0)),
-    }));
-}
-
-export type PreparationDetails = { preparedOn: string; notes: string };
-
-function withNotes<T extends { notes?: string }>(entry: T, notes: string): T {
-  const next = { ...entry };
-  const trimmed = notes.trim();
-  if (trimmed) next.notes = trimmed;
-  else delete next.notes;
-  return next;
-}
-
-/**
- * Record one actual cooking occurrence. `id` and `recordedAt` are created by the caller at the
- * moment of the action, so a retried save carries the same record rather than a second one.
- */
-export function addPreparation(
-  store: Store,
-  recipe: Recipe,
-  details: PreparationDetails,
-  operation: { id: string; recordedAt: string },
-): Store {
-  const preparation = withNotes<Preparation>(
-    {
-      id: operation.id,
-      recipeId: recipe.id,
-      recipeNameAtTime: recipe.name,
-      preparedOn: details.preparedOn,
-      recordedAt: operation.recordedAt,
-    },
-    details.notes,
-  );
-  return { ...store, preparations: [...store.preparations, preparation] };
-}
-
-export function updatePreparation(store: Store, id: string, details: PreparationDetails): Store {
-  return {
-    ...store,
-    preparations: store.preparations.map((entry) =>
-      entry.id === id ? withNotes({ ...entry, preparedOn: details.preparedOn }, details.notes) : entry,
-    ),
-  };
-}
-
-export function removePreparation(store: Store, id: string): Store {
-  return { ...store, preparations: store.preparations.filter((entry) => entry.id !== id) };
-}
-
-/** Put back a removed record unchanged, unless it is already present. */
-export function restorePreparation(store: Store, preparation: Preparation): Store {
-  if (store.preparations.some((entry) => entry.id === preparation.id)) return store;
-  return { ...store, preparations: [...store.preparations, preparation] };
+/** Dinners up to and including today, newest week first and newest day first within a week. */
+export function pastWeeks(weeks: readonly Week[], today: string): PastWeek[] {
+  return [...weeks]
+    .sort((a, b) => (a.weekOf < b.weekOf ? 1 : -1))
+    .map((week) => ({
+      weekOf: week.weekOf,
+      dinners: weekdays
+        .flatMap((day) => {
+          const dinner = week.days[day];
+          const date = dateOfWeekday(week.weekOf, day);
+          return dinner && date <= today ? [{ day, date, dinner }] : [];
+        })
+        .reverse(),
+    }))
+    .filter((week) => week.dinners.length > 0);
 }

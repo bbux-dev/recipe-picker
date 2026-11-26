@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryStorage, type MemoryStorage } from "../../server/memory-storage.ts";
 import { App } from "@/components/app";
 import { prepareImage } from "@/lib/image";
-import { cooked, createDevice, household, recipe, RECIPES, showPlan } from "@/test/household";
+import { createDevice, household, recipe, RECIPES, showDraft, week } from "@/test/household";
 import { memoryLocalStorage } from "@/test/support";
 
 // The browser's canvas conversion is not available here; everything after it (upload, checks, save) is real.
@@ -12,7 +12,9 @@ vi.mock("@/lib/image", () => ({ prepareImage: vi.fn() }));
 
 // 6:30 pm on Tuesday 2026-11-24 in Los Angeles; already the 25th in UTC.
 const NOW = new Date("2026-11-25T02:30:00Z");
-const PLAN = ["tacos", "pasta", "ramen", "curry"];
+// The week being planned on that Tuesday starts on Monday the 23rd.
+const WEEK = "2026-11-23";
+const PLAN = { mon: "tacos", tue: "pasta", wed: "ramen", thu: "curry" };
 
 function webp() {
   const bytes = new Uint8Array(64);
@@ -31,7 +33,7 @@ const recipes = (storage: MemoryStorage) => storage.current()!.recipes;
 const named = (storage: MemoryStorage, name: string) => recipes(storage).find((entry) => entry.name === name);
 const planNames = () =>
   screen.getAllByRole("heading", { level: 2, hidden: true }).flatMap((heading) =>
-    heading.closest("section[aria-label='Weekly meal suggestions']") ? [heading.textContent] : [],
+    heading.closest("section[aria-label='Dinner plan for the week']") ? [heading.textContent] : [],
   );
 
 async function openMenuItem(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
@@ -60,7 +62,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:preview");
   URL.revokeObjectURL = vi.fn();
   window.localStorage.clear();
-  showPlan(PLAN);
+  showDraft(WEEK, PLAN);
 });
 afterEach(() => {
   cleanup();
@@ -269,8 +271,9 @@ describe("an unfinished recipe", () => {
 
 describe("editing a recipe", () => {
   it("renames by ID so its history, lock, and place in the plan stay", async () => {
-    const storage = createMemoryStorage(household({ preparations: [cooked("p1", "tacos", "2026-11-23")] }));
-    showPlan(PLAN, ["tacos"]);
+    const lastWeek = week("2026-11-16", { thu: "tacos" });
+    const storage = createMemoryStorage(household({ weeks: [lastWeek] }));
+    showDraft(WEEK, PLAN, ["mon"]);
     const { user, catalog } = await openCatalog(storage);
 
     await user.click(within(catalog).getByRole("button", { name: "Edit Tacos" }));
@@ -284,10 +287,12 @@ describe("editing a recipe", () => {
     await waitFor(() => expect(named(storage, "Fish tacos")).toBeTruthy());
     expect(named(storage, "Fish tacos")).toEqual({ ...RECIPES[0], name: "Fish tacos", difficulty: "hard" });
     expect(recipes(storage)).toHaveLength(RECIPES.length);
-    expect(storage.current()!.preparations).toEqual([cooked("p1", "tacos", "2026-11-23")]);
+    expect(storage.current()!.weeks).toEqual([lastWeek]);
 
     await waitFor(() => expect(planNames()[0]).toBe("Fish tacos"));
-    expect(screen.getByRole("checkbox", { name: "Unlock Fish tacos", hidden: true })).toBeTruthy();
+    const monday = screen.getByRole("article", { name: "Monday", hidden: true });
+    expect(within(monday).getByRole("heading", { hidden: true }).textContent).toBe("Fish tacos");
+    expect(within(monday).getByRole("checkbox", { hidden: true }).getAttribute("aria-checked")).toBe("true");
     expect(within(catalog).getByRole("button", { name: "Fish tacos" })).toBeTruthy();
     expect(within(catalog).queryByRole("button", { name: "Tacos" })).toBeNull();
   });
@@ -321,23 +326,22 @@ describe("editing a recipe", () => {
     expect(within(catalog).getByRole("button", { name: "Tacos" })).toBeTruthy();
   });
 
-  it("records a cooked meal from the recipe's details", async () => {
-    const storage = createMemoryStorage(household());
+  it("shows when the recipe was last on a saved plan, with no separate way to mark it cooked", async () => {
+    const storage = createMemoryStorage(household({ weeks: [week(WEEK, { mon: "pasta" })] }));
+    window.localStorage.clear();
     const { user } = open(storage);
     await user.click(await screen.findByRole("button", { name: "Pasta" }));
 
-    await user.click(within(screen.getByRole("dialog", { name: "Pasta" })).getByRole("button", { name: "Cooked this" }));
-    await user.click(screen.getByRole("button", { name: "Save to history" }));
-
-    await waitFor(() => expect(storage.current()!.preparations).toHaveLength(1));
-    expect(storage.current()!.preparations[0]).toMatchObject({ recipeId: "pasta", preparedOn: "2026-11-24" });
-    expect(await within(screen.getByRole("dialog", { name: "Pasta" })).findByText("Cooked today")).toBeTruthy();
+    const details = screen.getByRole("dialog", { name: "Pasta" });
+    expect(within(details).getByText("Cooked yesterday")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Cooked this/ })).toBeNull();
   });
 });
 
 describe("archiving a recipe", () => {
-  it("takes it out of the catalog and suggestions, keeps its history, and restores it unchanged", async () => {
-    const storage = createMemoryStorage(household({ preparations: [cooked("p1", "tacos", "2026-11-10")] }));
+  it("takes it out of the catalog, keeps it where it is already planned, and restores it unchanged", async () => {
+    const lastWeek = week("2026-11-16", { tue: "tacos" });
+    const storage = createMemoryStorage(household({ weeks: [lastWeek] }));
     const { user, catalog } = await openCatalog(storage);
 
     await user.click(within(catalog).getByRole("button", { name: "Edit Tacos" }));
@@ -345,11 +349,11 @@ describe("archiving a recipe", () => {
 
     await waitFor(() => expect(named(storage, "Tacos")?.archivedAt).toBe(NOW.toISOString()));
     expect(recipes(storage)).toHaveLength(RECIPES.length);
-    expect(storage.current()!.preparations).toHaveLength(1);
+    expect(storage.current()!.weeks).toEqual([lastWeek]);
     await waitFor(() => expect(within(catalog).queryByRole("button", { name: "Tacos" })).toBeNull());
     expect(within(catalog).getByText(`Browse all ${RECIPES.length - 1} recipes in the dinner rotation.`)).toBeTruthy();
-    expect(planNames()).toEqual(["Pasta", "Ramen", "Curry"]);
-    expect(screen.getByText(/A meal in this plan is no longer in your recipes/)).toBeTruthy();
+    // The plan on screen is not rearranged; the next shuffle or a change of day replaces it.
+    expect(planNames()).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
 
     const archived = within(catalog).getByRole("region", { name: "Archived recipes" });
     await user.click(within(archived).getByRole("button", { name: "Restore Tacos" }));
@@ -360,11 +364,11 @@ describe("archiving a recipe", () => {
     expect(planNames()).toEqual(["Tacos", "Pasta", "Ramen", "Curry"]);
   });
 
-  it("fills the gap on the next shuffle and still shows the archived meal in history", async () => {
+  it("is not suggested for a new week, and still shows in history", async () => {
     const storage = createMemoryStorage(
       household({
         recipes: RECIPES.map((entry) => (entry.id === "tacos" ? { ...entry, archivedAt: "2026-11-20T00:00:00Z" } : entry)),
-        preparations: [cooked("p1", "tacos", "2026-11-10")],
+        weeks: [week("2026-11-16", { tue: "tacos" })],
       }),
     );
     window.localStorage.clear();
@@ -372,8 +376,8 @@ describe("archiving a recipe", () => {
     await screen.findByRole("heading", { name: "Pasta" });
 
     expect(planNames().sort()).toEqual(["Curry", "Pasta", "Quiche", "Ramen"]);
-    await openMenuItem(user, /Cooking history/);
-    expect(within(screen.getByRole("dialog", { name: "Cooking history" })).getByText("Tacos")).toBeTruthy();
+    await openMenuItem(user, /Dinner history/);
+    expect(within(screen.getByRole("dialog", { name: "Dinner history" })).getByText("Tacos")).toBeTruthy();
   });
 });
 

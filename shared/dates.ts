@@ -1,3 +1,5 @@
+import { weekdays, type Weekday } from "./types.ts";
+
 /** True for a real calendar date written as `YYYY-MM-DD`. */
 export function isCalendarDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -43,4 +45,24 @@ export function calendarDateInTimeZone(instant: Date, timeZone: string) {
 export function daysBetween(from: string, to: string) {
   const milliseconds = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
   return Math.round(milliseconds / 86_400_000);
+}
+
+/** The calendar date `days` after `date` (before it when negative). */
+export function addDays(date: string, days: number) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function weekdayOf(date: string): Weekday {
+  // getUTCDay counts from Sunday; planning weeks count from Monday.
+  return weekdays[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7];
+}
+
+/** The Monday of the week containing `date`. */
+export function weekStart(date: string) {
+  return addDays(date, -weekdays.indexOf(weekdayOf(date)));
+}
+
+/** The date of `day` in the week starting on the Monday `weekOf`. */
+export function dateOfWeekday(weekOf: string, day: Weekday) {
+  return addDays(weekOf, weekdays.indexOf(day));
 }

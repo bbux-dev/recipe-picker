@@ -1,171 +1,104 @@
 import { describe, expect, it } from "vitest";
-import type { Preparation, Recipe, Store } from "@shared/types.ts";
-import { validateStore } from "@shared/validation.ts";
-import {
-  activeRecipes,
-  addPreparation,
-  describeLastCooked,
-  formatCalendarDate,
-  groupByDay,
-  lastPreparedByRecipe,
-  removePreparation,
-  restorePreparation,
-  updatePreparation,
-} from "./history";
+import type { Week } from "@shared/types.ts";
+import { household, recipe, RECIPES, week } from "@/test/household";
+import { activeRecipes, describeLastCooked, formatCalendarDate, lastCookedByRecipe, lastPlannedByRecipe, pastWeeks } from "./history";
 
-const tacos: Recipe = { id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] };
-const pasta: Recipe = { id: "pasta", name: "Pasta", cuisine: "Italian", difficulty: "easy", dislikedBy: [] };
-
-function store(preparations: Preparation[] = [], recipes: Recipe[] = [tacos, pasta]): Store {
-  return {
-    schemaVersion: 1,
-    rev: 2,
-    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
-    recipes,
-    preparations,
-  };
-}
-
-function cooked(id: string, recipeId: string, preparedOn: string, recordedAt = "2026-11-25T02:30:00Z"): Preparation {
-  return { id, recipeId, recipeNameAtTime: recipeId, preparedOn, recordedAt };
-}
+// 2026-11-16 and 2026-11-23 are Mondays.
+const weeks: Week[] = [
+  week("2026-11-23", { mon: "tacos", wed: "pasta", sun: "ramen" }, { fri: "Andy's Sushi" }),
+  week("2026-11-16", { tue: "pasta", thu: "tacos" }, { fri: true }),
+];
 
 describe("activeRecipes", () => {
-  it("leaves archived recipes out of the everyday catalog", () => {
-    const archived = { ...pasta, archivedAt: "2026-11-01T00:00:00Z" };
-    expect(activeRecipes(store([], [tacos, archived]))).toEqual([tacos]);
+  it("leaves out archived recipes", () => {
+    const archived = recipe("stew", "Stew", "Irish", { archivedAt: "2026-11-01T00:00:00Z" });
+    expect(activeRecipes(household({ recipes: [...RECIPES, archived] }))).toEqual(RECIPES);
   });
 });
 
-describe("lastPreparedByRecipe", () => {
-  it("finds each recipe's latest date regardless of the order records were entered", () => {
-    const latest = lastPreparedByRecipe([
-      cooked("a", "tacos", "2026-11-20"),
-      cooked("b", "tacos", "2026-11-03"),
-      cooked("c", "pasta", "2026-10-01"),
-      cooked("d", "tacos", "2026-11-22"),
-    ]);
+describe("lastPlannedByRecipe", () => {
+  it("finds each recipe's latest day before the given date, whatever order the weeks are in", () => {
+    expect(Object.fromEntries(lastPlannedByRecipe(weeks, "2026-11-30"))).toEqual({
+      tacos: "2026-11-23",
+      pasta: "2026-11-25",
+      ramen: "2026-11-29",
+    });
+    expect(Object.fromEntries(lastPlannedByRecipe([...weeks].reverse(), "2026-11-30"))).toEqual({
+      tacos: "2026-11-23",
+      pasta: "2026-11-25",
+      ramen: "2026-11-29",
+    });
+  });
 
-    expect(Object.fromEntries(latest)).toEqual({ tacos: "2026-11-22", pasta: "2026-10-01" });
+  it("does not count the given date itself or anything after it", () => {
+    // Looking back from Monday the 23rd, that week's own dinners are not history yet.
+    expect(Object.fromEntries(lastPlannedByRecipe(weeks, "2026-11-23"))).toEqual({ pasta: "2026-11-17", tacos: "2026-11-19" });
+    expect(lastPlannedByRecipe(weeks, "2026-11-16").size).toBe(0);
+  });
+
+  it("ignores dinners out", () => {
+    expect(lastPlannedByRecipe([week("2026-11-23", {}, { mon: "Andy's Sushi", fri: true })], "2027-01-01").size).toBe(0);
+  });
+});
+
+describe("lastCookedByRecipe", () => {
+  it("counts today's dinner as cooked, and tomorrow's as not yet", () => {
+    expect(lastCookedByRecipe(weeks, "2026-11-25").get("pasta")).toBe("2026-11-25");
+    expect(lastCookedByRecipe(weeks, "2026-11-24").get("pasta")).toBe("2026-11-17");
+    expect(lastCookedByRecipe(weeks, "2026-11-24").has("ramen")).toBe(false);
   });
 });
 
 describe("describeLastCooked", () => {
-  it.each([
-    [undefined, "Not cooked yet"],
-    ["2026-11-24", "Cooked today"],
-    ["2026-11-23", "Cooked yesterday"],
-    ["2026-11-22", "Cooked 2 days ago"],
-    ["2026-11-11", "Cooked 13 days ago"],
-    ["2026-11-10", "Last cooked Nov 10"],
-    ["2025-12-31", "Last cooked Dec 31, 2025"],
-  ])("describes %s", (date, label) => {
-    expect(describeLastCooked(date, "2026-11-24")).toBe(label);
+  it("describes recent days in words and older ones by date", () => {
+    const today = "2026-11-25";
+    expect(describeLastCooked(undefined, today)).toBe("Not cooked yet");
+    expect(describeLastCooked("2026-11-25", today)).toBe("Cooked today");
+    expect(describeLastCooked("2026-11-24", today)).toBe("Cooked yesterday");
+    expect(describeLastCooked("2026-11-12", today)).toBe("Cooked 13 days ago");
+    expect(describeLastCooked("2026-11-11", today)).toBe("Last cooked Nov 11");
+    expect(describeLastCooked("2025-12-30", today)).toBe("Last cooked Dec 30, 2025");
   });
 
-  it("counts calendar days across a daylight saving change", () => {
-    expect(describeLastCooked("2026-10-31", "2026-11-02")).toBe("Cooked 2 days ago");
+  it("says when a dinner is planned but has not happened", () => {
+    expect(describeLastCooked("2026-11-29", "2026-11-25")).toBe("Planned for Nov 29");
   });
 });
 
 describe("formatCalendarDate", () => {
-  it("shows the stored day, never the day before", () => {
-    expect(formatCalendarDate("2026-11-01", "2026-11-24")).toBe("Sunday, November 1");
-    expect(formatCalendarDate("2025-01-01", "2026-11-24")).toBe("Wednesday, January 1, 2025");
+  it("never shifts the day through a time zone", () => {
+    expect(formatCalendarDate("2026-11-01", "2026-11-25")).toBe("Sunday, November 1");
+    expect(formatCalendarDate("2026-01-01", "2026-11-25", "short")).toBe("Jan 1");
   });
 });
 
-describe("groupByDay", () => {
-  const preparations = [
-    cooked("a", "tacos", "2026-11-20", "2026-11-21T02:00:00Z"),
-    cooked("b", "pasta", "2026-11-22", "2026-11-23T02:00:00Z"),
-    cooked("c", "pasta", "2026-11-20", "2026-11-21T03:00:00Z"),
-    cooked("d", "tacos", "2026-11-20", "2026-11-24T09:00:00Z"),
-  ];
-
-  it("lists the newest day first and the latest entry first within a day", () => {
-    expect(groupByDay(preparations).map((day) => [day.date, day.preparations.map((entry) => entry.id)])).toEqual([
-      ["2026-11-22", ["b"]],
-      ["2026-11-20", ["d", "c", "a"]],
-    ]);
-  });
-
-  it("filters to one recipe and omits days without it", () => {
-    expect(groupByDay(preparations, "pasta").map((day) => day.preparations.map((entry) => entry.id))).toEqual([["b"], ["c"]]);
-    expect(groupByDay(preparations, "soup")).toEqual([]);
-  });
-
-  it("does not reorder the caller's list", () => {
-    const before = preparations.map((entry) => entry.id);
-    groupByDay(preparations);
-    expect(preparations.map((entry) => entry.id)).toEqual(before);
-  });
-});
-
-describe("history edits", () => {
-  const operation = { id: "p1", recordedAt: "2026-11-25T02:30:00Z" };
-  const now = new Date("2026-11-25T02:30:00Z");
-
-  it("records a preparation with the recipe's current name and trimmed notes", () => {
-    const next = addPreparation(store(), tacos, { preparedOn: "2026-11-24", notes: "  Extra salsa " }, operation);
-
-    expect(next.preparations).toEqual([
+describe("pastWeeks", () => {
+  it("lists dinners up to today, newest week and newest day first", () => {
+    expect(pastWeeks(weeks, "2026-11-25")).toEqual([
       {
-        id: "p1",
-        recipeId: "tacos",
-        recipeNameAtTime: "Tacos",
-        preparedOn: "2026-11-24",
-        recordedAt: "2026-11-25T02:30:00Z",
-        notes: "Extra salsa",
+        weekOf: "2026-11-23",
+        dinners: [
+          { day: "wed", date: "2026-11-25", dinner: { kind: "recipe", recipeId: "pasta" } },
+          { day: "mon", date: "2026-11-23", dinner: { kind: "recipe", recipeId: "tacos" } },
+        ],
+      },
+      {
+        weekOf: "2026-11-16",
+        dinners: [
+          { day: "fri", date: "2026-11-20", dinner: { kind: "out" } },
+          { day: "thu", date: "2026-11-19", dinner: { kind: "recipe", recipeId: "tacos" } },
+          { day: "tue", date: "2026-11-17", dinner: { kind: "recipe", recipeId: "pasta" } },
+        ],
       },
     ]);
-    expect(validateStore(next, { now }).ok).toBe(true);
   });
 
-  it("omits empty notes so the saved document stays valid", () => {
-    const next = addPreparation(store(), tacos, { preparedOn: "2026-11-24", notes: "   " }, operation);
-
-    expect("notes" in next.preparations[0]).toBe(false);
-    expect(validateStore(next, { now }).ok).toBe(true);
-  });
-
-  it("allows the same recipe twice on one day as separate records", () => {
-    const once = addPreparation(store(), tacos, { preparedOn: "2026-11-24", notes: "" }, operation);
-    const twice = addPreparation(once, tacos, { preparedOn: "2026-11-24", notes: "" }, { ...operation, id: "p2" });
-
-    expect(twice.preparations.map((entry) => entry.id)).toEqual(["p1", "p2"]);
-    expect(validateStore(twice, { now }).ok).toBe(true);
-  });
-
-  it("corrects the date and notes of one record, keeping its identity", () => {
-    const initial = store([{ ...cooked("p1", "tacos", "2026-11-24"), notes: "Old" }, cooked("p2", "pasta", "2026-11-24")]);
-
-    const next = updatePreparation(initial, "p1", { preparedOn: "2026-11-22", notes: "" });
-
-    expect(next.preparations[0]).toEqual(cooked("p1", "tacos", "2026-11-22"));
-    expect(next.preparations[1]).toEqual(initial.preparations[1]);
-  });
-
-  it("removes one record and can put the identical record back once", () => {
-    const record = cooked("p1", "tacos", "2026-11-24");
-    const initial = store([record, cooked("p2", "pasta", "2026-11-24")]);
-
-    const removed = removePreparation(initial, "p1");
-    expect(removed.preparations.map((entry) => entry.id)).toEqual(["p2"]);
-
-    const restored = restorePreparation(removed, record);
-    expect(restored.preparations).toContainEqual(record);
-    expect(restorePreparation(restored, record).preparations).toHaveLength(2);
-  });
-
-  it("never changes the store it was given", () => {
-    const initial = store([cooked("p1", "tacos", "2026-11-24")]);
-    const snapshot = structuredClone(initial);
-
-    addPreparation(initial, pasta, { preparedOn: "2026-11-24", notes: "" }, { ...operation, id: "p2" });
-    updatePreparation(initial, "p1", { preparedOn: "2026-11-20", notes: "x" });
-    removePreparation(initial, "p1");
-
-    expect(initial).toEqual(snapshot);
+  it("leaves out weeks that have not started, and includes dinners out with their place", () => {
+    expect(pastWeeks(weeks, "2026-11-15")).toEqual([]);
+    expect(pastWeeks(weeks, "2026-11-27")[0].dinners[0]).toEqual({
+      day: "fri",
+      date: "2026-11-27",
+      dinner: { kind: "out", place: "Andy's Sushi" },
+    });
   });
 });

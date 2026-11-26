@@ -1,7 +1,7 @@
 // Renders the app against the real API handler and in-memory storage, as one device.
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
-import type { Preparation, Recipe, Store } from "@shared/types.ts";
+import type { Recipe, Store, Week, Weekday } from "@shared/types.ts";
 import type { MemoryStorage } from "../../server/memory-storage.ts";
 import { createDraftStorage, createSnapshotStorage } from "@/lib/draft-storage";
 import { HouseholdContext } from "@/lib/household-context";
@@ -22,23 +22,30 @@ export const RECIPES = [
 
 export function household(overrides: Partial<Store> = {}): Store {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     rev: 4,
-    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+    settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: {} },
     recipes: RECIPES,
-    preparations: [],
+    places: [],
+    weeks: [],
     ...overrides,
   };
 }
 
-export function cooked(id: string, recipeId: string, preparedOn: string, overrides: Partial<Preparation> = {}): Preparation {
-  const name = RECIPES.find((entry) => entry.id === recipeId)?.name ?? recipeId;
-  return { id, recipeId, recipeNameAtTime: name, preparedOn, recordedAt: `${preparedOn}T20:00:00Z`, ...overrides };
+/** A saved week of recipe dinners, such as `week("2026-11-23", { mon: "tacos" })`. */
+export function week(weekOf: string, recipeByDay: Partial<Record<Weekday, string>>, out: Partial<Record<Weekday, string | true>> = {}): Week {
+  const days: Week["days"] = {};
+  for (const [day, recipeId] of Object.entries(recipeByDay)) days[day as Weekday] = { kind: "recipe", recipeId };
+  for (const [day, place] of Object.entries(out)) days[day as Weekday] = place === true ? { kind: "out" } : { kind: "out", place };
+  return { weekOf, days };
 }
 
-/** Show these four meals as the device's current suggestions. */
-export function showPlan(mealIds: string[], lockedIds: string[] = []) {
-  window.localStorage.setItem("recipe-picker-plan-v1", JSON.stringify({ mealIds, lockedIds, cachedAt: Date.now() }));
+/** Put an unsaved plan for a week on this device, as if it had just been suggested. */
+export function showDraft(weekOf: string, recipeByDay: Partial<Record<Weekday, string>>, lockedDays: Weekday[] = []) {
+  window.localStorage.setItem(
+    "recipe-picker-plan-v2",
+    JSON.stringify({ ...week(weekOf, recipeByDay), lockedDays, repeatIds: [], cachedAt: Date.now() }),
+  );
 }
 
 /** One device (browser) talking to the household in `storage`. */

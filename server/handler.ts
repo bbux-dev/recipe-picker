@@ -9,6 +9,7 @@ import {
   type SaveResponse,
 } from "../shared/api.ts";
 import type { Store } from "../shared/types.ts";
+import { upgradeStore } from "../shared/upgrade.ts";
 import { validateStore } from "../shared/validation.ts";
 import type { MediaStorage, Storage } from "./storage.ts";
 
@@ -23,7 +24,6 @@ export type HandlerOptions = {
   media: MediaStorage;
   user: string;
   password: string;
-  now?: () => Date;
   /** Returns the unpredictable base name for a new upload. */
   mediaId?: () => string;
   /** Serves requests outside `/api/` and `/media/`, such as the app shell. */
@@ -109,7 +109,6 @@ export function createHandler({
   media,
   user,
   password,
-  now = () => new Date(),
   mediaId = randomMediaId,
   fallback,
   isPublic,
@@ -145,7 +144,8 @@ export function createHandler({
   async function loadCurrent() {
     const stored = await storage.get();
     if (stored === null) return null;
-    const validation = validateStore(stored.document, { now: null });
+    // A document from an earlier schema is read as the current one; the next save stores it that way.
+    const validation = validateStore(upgradeStore(stored.document));
     if (!validation.ok) {
       console.error("Stored household data failed validation:", validation.errors);
       throw new HttpError(500, "storage-invalid", "The saved household data could not be read. It was left untouched.");
@@ -174,7 +174,7 @@ export function createHandler({
       throw new HttpError(400, "invalid", "The request was not valid JSON.");
     }
 
-    const validation = validateStore(submitted, { now: now() });
+    const validation = validateStore(submitted);
     if (!validation.ok) {
       const code = validation.reason === "incompatible-version" ? "incompatible-version" : "invalid";
       throw new HttpError(400, code, "The household data is not valid.", { details: validation.errors });

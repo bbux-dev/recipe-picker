@@ -68,12 +68,18 @@ Requirements and verification evidence are the durable artifacts; planning and s
 ## Current Product and Migration Context
 
 - The deployed app (from `main`) is still the public static site with a bundled catalog and no backend. On this
-  branch (migration plan Phases 1–6) the app loads recipes and cooking history from the household API, records
-  preparations through **Cooked this**, and has a History screen. That API runs only locally so far; this branch
-  cannot be deployed to the static AWS hosting. Suggestions and locks remain temporary device-local state.
-- Suggestions use cooking history: meals cooked within the household's `repeatCooldownDays` are picked only when
-  nothing else fits, and are then marked **Recent repeat**. A plan is chosen once; later history changes update
-  labels but do not reshuffle what is on screen.
+  branch (migration plan Phases 1–6, then the weekly plan) the app loads recipes and weekly dinner plans from the
+  household API. That API runs only locally so far; this branch cannot be deployed to the static AWS hosting.
+- The app plans one week (Monday to Sunday) at a time: the current week on weekdays, the coming week on Saturday
+  and Sunday. A day's dinner is a recipe or eating out, optionally at a place from the household's saved list.
+  A new week starts from `settings.usualDinners` (for example salmon every Monday, eating out on Friday) plus
+  suggestions for the other nights from Monday to Thursday; Saturday and Sunday are empty unless added.
+- A week is a device-local draft (suggestions, kept days) until **Save this week's plan**. A saved week is household
+  data and each later change to a day saves at once. There is no "Cooked this": a saved dinner counts as eaten once
+  its day arrives, and **Dinner history** is read from saved weeks. Brian chose this on 2026-11-26.
+- Suggestions use the saved weeks: meals planned within `repeatCooldownDays` before the week being planned are
+  picked only when nothing else fits, and are then marked **Recent repeat**. A draft is chosen once; later
+  household changes update labels but do not reshuffle what is on screen.
 - Recipes are added, edited, archived, and restored in the app (menu and **All meals**), by stable ID, with an
   optional photo uploaded through the API. Archived recipes leave suggestions and the catalog but stay in history.
   The menu also has **Export household data** and **Clear this device's data**.
@@ -86,8 +92,8 @@ Requirements and verification evidence are the durable artifacts; planning and s
   The proposal is in `.planning/meal-history-cloudflare-migration-plan.md`, drawing on `../trip-planner`.
 - Distinguish proposed behavior from implemented behavior. The migration plan's shared login, cooldown, household
   settings, and Cloudflare design are proposed defaults, not features already present or blanket deployment authorization.
-- Selecting, displaying, or locking a suggestion must not imply a meal was cooked. Record actual preparation only
-  through an explicit action when implementing history.
+- Viewing, shuffling, or keeping a suggestion must save nothing. Only saving the week's plan, or changing a day of a
+  saved week, writes dinners to the household.
 - Keep the refactor focused on the requested household use cases. Do not add grocery planning, nutrition tracking,
   multi-tenant accounts, analytics, or automatic recipe scraping without a requirement.
 
@@ -95,10 +101,13 @@ Requirements and verification evidence are the durable artifacts; planning and s
 
 - `web/src/main.tsx` composes the React app; `web/components/` owns screens and reusable UI; `web/hooks/` owns reusable
   interaction lifecycles and progressive model-context tools.
+- `web/lib/week-plan.ts` owns the pure week rules: which week is being planned, drafting and shuffling a week,
+  saved-week edits, usual dinners, and places. `shared/upgrade.ts` reads documents from the earlier schema (cooked
+  records) as the current one; the handler and operator tools apply it before validation.
 - `web/lib/meal-selection.ts` owns pure selection rules (`selectPlan` for both a new plan and a shuffle; today,
   history, and RNG are passed in). Keep domain calculations independent of React, browser
   storage, and future backend adapters. Inject randomness and time where needed for reproducible behavior.
-- `shared/` holds the framework-independent store model (`Recipe`, `Preparation`, `Store`), runtime validation,
+- `shared/` holds the framework-independent store model (`Recipe`, `Dinner`, `Week`, `Store`), runtime validation,
   calendar-date helpers, and the legacy catalog seed conversion. It uses explicit `.ts` import extensions so Node
   can run it directly; keep it free of React, DOM, and Node-only APIs.
 - `server/handler.ts` is the household API on web-standard Request/Response with injected storage, clock, and
@@ -115,7 +124,7 @@ Requirements and verification evidence are the durable artifacts; planning and s
   reach it through `web/lib/household-context.ts`; `web/components/app.tsx` owns loading and refresh-on-focus.
 - The UI model is the shared `Recipe` (`@shared/*` alias). `web/lib/history.ts` and `web/lib/recipes.ts` hold pure
   selectors and edits; callers create IDs and timestamps. `web/data/meals.json` is only the seed source now.
-- Device-local storage has four separate keys: the suggestion plan (`recipe-picker-plan-v1`, one hour), the offline
+- Device-local storage has four separate keys: the unsaved week draft (`recipe-picker-plan-v2`, one hour), the offline
   household snapshot, unsaved household edits, and one unfinished recipe form draft. `web/lib/device-data.ts` clears
   them all; add any new key there.
 - `web/lib/service-worker.ts` registers the worker and holds back household requests until no worker from an older
@@ -144,7 +153,7 @@ Requirements and verification evidence are the durable artifacts; planning and s
   changing selection. Explain insufficient choices instead of silently violating limits.
 - The current loader derives IDs from names. Before adding durable references, migrate to persisted stable IDs;
   renaming a recipe must not detach its history. Update by ID rather than display position or mutable name.
-- The current `recipe-picker-plan-v1` cache lasts one hour and is cleared on explicit reload. Treat changes to that
+- The current `recipe-picker-plan-v2` week draft lasts one hour and is cleared on explicit reload. Treat changes to that
   behavior deliberately; do not use the same lifetime or reload behavior for durable history or unsaved drafts.
 - Validate data loaded or imported across persistence boundaries. Distinguish absent, unreadable, and incompatible
   data; do not silently reset and overwrite a household's history.
@@ -165,7 +174,7 @@ Requirements and verification evidence are the durable artifacts; planning and s
 - Preserve responsive phone and wide-screen layouts. Check long recipe names, touch targets, scrolling, large text,
   and keyboard visibility at narrow widths.
 - Use semantic buttons/forms, associated input labels, accessible action names, and appropriate mobile input modes.
-  Keep locking a suggestion distinct from recording preparation.
+  Keep keeping a suggestion in a draft distinct from saving the plan.
 - Dialogs need clear dismissal, sensible initial focus, keyboard dismissal, focus containment, and focus restoration.
   Preserve drafts during incidental rendering and show validation errors near the relevant fields.
 - Keep destructive actions deliberate. Keep visible controls usable when optional `document.modelContext` integration
@@ -185,7 +194,7 @@ rules, broad refactors, hosting changes, and releases warrant broader coverage.
   browser or filesystem data survives reloads or failed writes.
 - `tools/smoke.mjs` is the current Playwright-based browser smoke script against an already-running URL with the
   household API reachable at the same origin. It requires a Chrome binary, optionally configured with `CHROME_PATH`;
-  it is not a configured Playwright test suite. Its cooking-record and recipe steps write to the household and run
+  it is not a configured Playwright test suite. Its plan-saving and recipe steps write to the household and run
   only against localhost unless `SMOKE_WRITE=1`; point it at a throwaway `DATA_DIR`.
 - `tools/sw-upgrade-check.mjs <old dist> <new dist>` installs an older build in Chrome, then serves the new one at
   the same origin and checks the takeover, caches, and an immediate offline launch. Run it when `web/public/sw.js`,

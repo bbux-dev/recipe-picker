@@ -65,7 +65,7 @@ export const MESSAGES = {
   signIn: "Sign in again to continue.",
   uninitialized: "No household data has been set up yet.",
   loadFailed: "Couldn't load the household data. Check the connection and try again.",
-  offline: "You're offline. Reconnect to record meals or change recipes.",
+  offline: "You're offline. Reconnect to save plans or change recipes.",
   unreadable: "The household data from the server could not be read by this version of the app.",
 } as const;
 
@@ -181,7 +181,7 @@ export function createStoreClient({
     } catch {
       return { kind: "error", message: MESSAGES.loadFailed };
     }
-    const validation = validateStore(body, { now: null });
+    const validation = validateStore(body);
     return validation.ok ? { kind: "ok", store: validation.store } : { kind: "error", message: MESSAGES.unreadable };
   }
 
@@ -227,7 +227,7 @@ export function createStoreClient({
         return true;
       }
     } else if (response.status === 409) {
-      const validation = validateStore((await errorBody(response)).store, { now: null });
+      const validation = validateStore((await errorBody(response)).store);
       if (validation.ok) {
         pause("conflict", MESSAGES.conflict, validation.store);
         return false;
@@ -288,7 +288,7 @@ export function createStoreClient({
   }
 
   function restoreDraft(remote: Store) {
-    const validation = validateStore(persistence?.read(), { now: null });
+    const validation = validateStore(persistence?.read());
     if (!validation.ok || sameStoreContent(validation.store, remote)) return adopt(remote);
 
     const draft = validation.store;
@@ -305,7 +305,7 @@ export function createStoreClient({
   /** Show the last confirmed copy, read-only, when the server cannot be reached at startup. */
   function showSnapshot() {
     const kept = snapshot?.read() as { store?: unknown; syncedAt?: unknown } | null | undefined;
-    const validation = validateStore(kept?.store, { now: null });
+    const validation = validateStore(kept?.store);
     if (!validation.ok || typeof kept?.syncedAt !== "string") return false;
     set({ phase: "ready", store: validation.store, save: "saved", message: null, offline: true, syncedAt: kept.syncedAt });
     return true;
@@ -369,7 +369,7 @@ export function createStoreClient({
       if (state.save === "conflict") {
         return Promise.resolve({ ok: false, reason: "conflict", errors: [MESSAGES.conflict] });
       }
-      const validation = validateStore({ ...change(current), rev: current.rev }, { now: now() });
+      const validation = validateStore({ ...change(current), rev: current.rev });
       if (!validation.ok) return Promise.resolve({ ok: false, reason: "invalid", errors: validation.errors });
 
       latestEdit += 1;

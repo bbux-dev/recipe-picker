@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from "react";
-import { ArchiveRestore, ChefHat, Pencil, Plus, Search, UtensilsCrossed, X } from "lucide-react";
+import { ArchiveRestore, Pencil, Plus, Search, UtensilsCrossed, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import type { Recipe } from "@shared/types.ts";
 import { Button } from "@/components/ui/button";
@@ -13,11 +13,11 @@ type CatalogDialogProps = {
   recipes: Recipe[];
   /** Archived recipes, which can be restored from here. */
   archived: Recipe[];
-  lastPrepared: ReadonlyMap<string, string>;
+  /** Latest date each recipe was on the plan, up to today. */
+  lastCooked: ReadonlyMap<string, string>;
   today: string;
   /** False while changes cannot be saved, for example offline. */
-  canRecord: boolean;
-  onCooked: (recipe: Recipe) => void;
+  canSave: boolean;
   onView: (recipe: Recipe) => void;
   onEdit: (recipe: Recipe) => void;
   onAdd: () => void;
@@ -46,10 +46,9 @@ export function CatalogDialog({
   onOpenChange,
   recipes,
   archived,
-  lastPrepared,
+  lastCooked,
   today,
-  canRecord,
-  onCooked,
+  canSave,
   onView,
   onEdit,
   onAdd,
@@ -178,22 +177,10 @@ export function CatalogDialog({
                       </button>
                     </h2>
                     <p className="mt-1 text-xs text-[#765d68]">
-                      {difficultyLabels[recipe.difficulty]} · {describeLastCooked(lastPrepared.get(recipe.id), today)}
+                      {difficultyLabels[recipe.difficulty]} · {describeLastCooked(lastCooked.get(recipe.id), today)}
                     </p>
                   </div>
                   <div className="flex shrink-0 flex-col">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      disabled={!canRecord}
-                      aria-label={`Cooked this: ${recipe.name}`}
-                      title="Cooked this"
-                      onClick={() => onCooked(recipe)}
-                      className={rowButtonClass}
-                    >
-                      <ChefHat aria-hidden="true" className="size-5" />
-                    </Button>
                     <Button
                       type="button"
                       variant="ghost"
@@ -216,7 +203,7 @@ export function CatalogDialog({
                   Archived · {archived.length}
                 </h3>
                 <p className="mt-1 text-sm text-[#765d68]">
-                  Not suggested and not listed above. Their cooking history is kept.
+                  Not suggested and not listed above. Past dinners that used them are kept.
                 </p>
                 {restoreError && (
                   <p role="alert" className="mt-2 rounded-xl bg-[#fbe9e7] px-4 py-3 text-sm font-medium text-[#8a2333]">
@@ -235,7 +222,7 @@ export function CatalogDialog({
                       <Button
                         type="button"
                         variant="ghost"
-                        disabled={!canRecord || restoring}
+                        disabled={!canSave || restoring}
                         aria-label={`Restore ${recipe.name}`}
                         onClick={() => void handleRestore(recipe)}
                         className="h-11 shrink-0 rounded-xl px-3 font-bold text-[#8d4050] hover:bg-[#f1e3dc] hover:text-[#753344]"

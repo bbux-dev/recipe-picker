@@ -41,11 +41,12 @@ function fakeBucket() {
 }
 
 const household = (rev: number): Store => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   rev,
-  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: {} },
   recipes: [{ id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] }],
-  preparations: [],
+  places: [],
+  weeks: [],
 });
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 

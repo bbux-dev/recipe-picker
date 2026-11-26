@@ -14,7 +14,7 @@ no shared resources.
   need the household login (HTTP Basic). `sw.js`, the manifest, icons, and `/assets/*` are served to anyone,
   because browsers fetch them without credentials; none holds household data. Plain HTTP redirects to HTTPS.
 - **R2 bucket** `Data`, private, bound to the Worker:
-  - `store.json` is the whole household (recipes, cooking history, settings).
+  - `store.json` is the whole household (recipes, weekly dinner plans, places to eat out, settings).
   - `backups/rev-00000007.json` is the revision each save replaced, written before the save commits.
   - `media/<32 hex>.webp` are uploaded photos. They are never overwritten or deleted by the app.
 - **Secret** `HouseholdPassword`, held in SST's encrypted state and bound to the Worker.

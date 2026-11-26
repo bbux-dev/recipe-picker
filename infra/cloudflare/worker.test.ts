@@ -24,11 +24,12 @@ const FILES: Record<string, [string, string]> = {
 };
 
 const household = (overrides: Partial<Store> = {}): Store => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   rev: 0,
-  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7 },
+  settings: { timeZone: "America/Los_Angeles", repeatCooldownDays: 7, usualDinners: {} },
   recipes: [{ id: "tacos", name: "Tacos", cuisine: "Mexican", difficulty: "easy", dislikedBy: [] }],
-  preparations: [],
+  places: [],
+  weeks: [],
   ...overrides,
 });
 
@@ -206,21 +207,21 @@ describe("household data in R2", () => {
   it("saves revisions, snapshots the one replaced, and refuses a stale copy", async () => {
     expect((await put(household())).status).toBe(200);
     const first = (await (await get("/api/store")).json()) as Store;
-    const cooked = {
+    const planned = {
       ...first,
-      preparations: [{ id: "p1", recipeId: "tacos", recipeNameAtTime: "Tacos", preparedOn: "2026-01-02", recordedAt: "2026-01-03T02:00:00Z" }],
+      weeks: [{ weekOf: "2026-01-05", days: { mon: { kind: "recipe" as const, recipeId: "tacos" } } }],
     };
 
-    const saved = await put(cooked);
+    const saved = await put(planned);
     expect(saved.status).toBe(200);
     expect(await saved.json()).toEqual({ rev: 2 });
     expect(JSON.parse((await stored("backups/rev-00000001.json"))!)).toEqual(first);
-    expect(JSON.parse((await stored("store.json"))!)).toEqual({ ...cooked, rev: 2 });
+    expect(JSON.parse((await stored("store.json"))!)).toEqual({ ...planned, rev: 2 });
 
     const stale = await put({ ...first, recipes: [] });
     expect(stale.status).toBe(409);
     expect(((await stale.json()) as { store: Store }).store.rev).toBe(2);
-    expect(((await (await get("/api/store")).json()) as Store).preparations).toHaveLength(1);
+    expect(((await (await get("/api/store")).json()) as Store).weeks).toHaveLength(1);
   });
 
   it("lets exactly one of two simultaneous saves of the same revision through", async () => {
