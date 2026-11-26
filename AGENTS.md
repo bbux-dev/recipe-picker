@@ -235,6 +235,8 @@ pnpm seed                                  # Validate catalog -> store conversio
 pnpm seed data/store.json && pnpm api      # Local household API: http://127.0.0.1:8787 (proxied by web dev)
 pnpm worker                                # The real Worker locally: http://127.0.0.1:8788 (needs web/dist built)
 pnpm hosted verify                         # Check a running copy named by MEALPICKER_ORIGIN; also import/export/restore
+pnpm deploy:check                          # Brian-run, read-only: Cloudflare account checks and `sst diff`
+pnpm deploy:prod                           # Brian-run: checks, build, and `sst deploy --stage prod` to Cloudflare
 pnpm --dir web preview                     # Built app: http://localhost:4173
 node tools/smoke.mjs http://localhost:4173/  # Run against the separate preview process, with `pnpm api` running
 ```

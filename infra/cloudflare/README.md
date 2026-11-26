@@ -50,16 +50,19 @@ With `MEALPICKER_DOMAIN` unset, the Worker gets a `workers.dev` address only and
 the AWS site. The preview is behind the same login.
 
 ```sh
-pnpm preflight:cloudflare                                   # read-only: token, zone, Workers, R2, hostname state
-cd infra/cloudflare && pnpm install
-pnpm exec sst secret set HouseholdPassword --stage prod < password.txt   # then delete password.txt
-pnpm exec sst diff --stage prod                             # read what will be created
-cd ../.. && pnpm deploy:cloudflare
+pnpm --dir infra/cloudflare install
+pnpm --dir infra/cloudflare exec sst secret set HouseholdPassword --stage prod < password.txt   # once; then delete password.txt
+pnpm deploy:check                           # read-only: account checks, a build, and what a deploy would change
+pnpm deploy:prod                            # the deploy itself
 ```
 
 The secret command reads the password from a file so it stays out of shell history. `password.txt` is ignored by Git.
 
-`pnpm deploy:cloudflare` runs the preflight, the repository's checks, a fresh web build, the packaging check (only
+Both scripts run from the repository root and read `.env` in this directory ahead of anything exported in the
+shell. `pnpm deploy:check` changes nothing: it runs the read-only preflight, builds and packages the site, and prints
+`sst diff`.
+
+`pnpm deploy:prod` runs the preflight, the repository's checks, a fresh web build, the packaging check (only
 recognized build files are copied to `.site/`), `sst deploy --stage prod`, and prints how to verify the preview.
 
 ## Seed the household, exactly once
@@ -89,7 +92,7 @@ This sequence is a proposal that has not been rehearsed against the real stacks.
    The AWS stack's state still believes it owns the record: do not run `tools/deploy.sh` or any `sst deploy` at the
    repository root after this without first running `pnpm exec sst refresh --stage prod` there and reading the diff.
 4. Add `MEALPICKER_DOMAIN=mealpicker.bxtn.dev` to `infra/cloudflare/.env`.
-5. `pnpm deploy:cloudflare`. The preflight confirms the hostname is free; the Worker claims it; verification runs
+5. `pnpm deploy:prod`. The preflight confirms the hostname is free; the Worker claims it; verification runs
    against `https://mealpicker.bxtn.dev`. A new custom domain can take a minute to get DNS and a certificate.
 6. `MEALPICKER_ORIGIN=https://mealpicker.bxtn.dev pnpm hosted verify` with the login set, then on real devices:
    sign in on two phones, record a meal on one and see it on the other, add a recipe with a photo, open the
@@ -99,10 +102,10 @@ The household keeps its data across the cutover: the hostname changes, the bucke
 
 ## Rollback
 
-- **Before the household has written anything that matters:** remove `MEALPICKER_DOMAIN`, `pnpm deploy:cloudflare`
+- **Before the household has written anything that matters:** remove `MEALPICKER_DOMAIN`, `pnpm deploy:prod`
   (the Worker releases the hostname), then re-create the CNAME to the CloudFront target recorded in step 1.
 - **After it has:** prefer rolling the code back and keeping the data. Check out the earlier commit and
-  `pnpm deploy:cloudflare`. The bucket is untouched.
+  `pnpm deploy:prod`. The bucket is untouched.
 - **Returning to the AWS static site hides everything recorded since the cutover.** Export first
   (`pnpm hosted export`) and treat it as a pause, not a lossless rollback.
 

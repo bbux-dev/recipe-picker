@@ -129,7 +129,7 @@ HOUSEHOLD_PASSWORD=localpass pnpm worker     # http://127.0.0.1:8788, bucket kep
 ```
 
 `pnpm hosted <verify | import | export | restore>` are operator tools that work through the API of any running
-copy, local or hosted, chosen with `MEALPICKER_ORIGIN`. `pnpm preflight:cloudflare` and `pnpm deploy:cloudflare`
+copy, local or hosted, chosen with `MEALPICKER_ORIGIN`. `pnpm deploy:check` and `pnpm deploy:prod`
 contact Cloudflare and are for the operator to run.
 
 ## Legacy desktop prototype

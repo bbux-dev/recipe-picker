@@ -15,7 +15,7 @@ const HOST = "mealpicker.bxtn.dev";
 export default $config({
   app(input) {
     if (input?.stage !== STAGE) {
-      throw new Error(`Unknown stage "${input?.stage}". This app only deploys --stage ${STAGE}. Use pnpm deploy:cloudflare.`);
+      throw new Error(`Unknown stage "${input?.stage}". This app only deploys --stage ${STAGE}. Use pnpm deploy:prod.`);
     }
     if (!process.env.CLOUDFLARE_DEFAULT_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
       throw new Error("Set CLOUDFLARE_DEFAULT_ACCOUNT_ID and CLOUDFLARE_API_TOKEN. See .env.example.");

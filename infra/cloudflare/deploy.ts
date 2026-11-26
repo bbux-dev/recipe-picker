@@ -1,6 +1,6 @@
 // Deploys Recipe Picker to Cloudflare. Run by the operator, never as part of local checks:
 //
-//   pnpm deploy:cloudflare
+//   pnpm deploy:prod
 //
 // In order: read-only preflight, the repository's checks, a fresh build, packaging `.site/`,
 // `sst deploy --stage prod`, then verification of the result when its address is known.
