@@ -8,7 +8,8 @@ export const CONTENT_SECURITY_POLICY = [
   // Radix Dialog's scroll lock (react-remove-scroll) injects a <style> tag whose content depends on the
   // scrollbar width, so a hash cannot cover it. Inline styles only; script-src stays strict.
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  // blob: is for previewing a photo chosen in the recipe form before it is uploaded.
+  "img-src 'self' data: blob:",
   "font-src 'self'",
   "connect-src 'self'",
   "manifest-src 'self'",

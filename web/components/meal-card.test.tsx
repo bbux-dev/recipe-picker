@@ -21,6 +21,7 @@ function renderCard(overrides: Partial<Parameters<typeof MealCard>[0]> = {}) {
     canRecord: true,
     onLockChange: vi.fn(),
     onCooked: vi.fn(),
+    onView: vi.fn(),
     ...overrides,
   };
   render(<MealCard {...props} />);

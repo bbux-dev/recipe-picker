@@ -4,6 +4,7 @@ import { Dialog } from "radix-ui";
 import { isCalendarDate } from "@shared/dates.ts";
 import { LIMITS } from "@shared/validation.ts";
 import { Button } from "@/components/ui/button";
+import { fieldClass } from "@/components/ui/form-styles";
 import type { PreparationDetails } from "@/lib/history";
 import type { EditResult } from "@/lib/store-client";
 
@@ -17,9 +18,6 @@ type CookedDialogProps = {
   onSubmit: (details: PreparationDetails) => Promise<EditResult>;
   onClose: () => void;
 };
-
-const fieldClass =
-  "mt-1.5 w-full rounded-xl border border-[#d7bbb4] bg-white px-3 py-2.5 text-base text-[#321827] outline-none focus-visible:border-[#8d4050] focus-visible:ring-[3px] focus-visible:ring-[#8d4050]/25 disabled:opacity-60";
 
 /**
  * Records or corrects one cooking occurrence. Mount it only while it should be open: each mount

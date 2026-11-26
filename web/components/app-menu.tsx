@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState } from "react";
-import { BookOpen, History, Menu } from "lucide-react";
+import { useCallback, useState, type RefObject } from "react";
+import { BookOpen, History, Menu, Plus } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import type { Recipe } from "@shared/types.ts";
 import { CatalogDialog } from "@/components/catalog-dialog";
@@ -8,27 +8,49 @@ import { Button } from "@/components/ui/button";
 
 type AppMenuProps = {
   recipes: Recipe[];
+  archived: Recipe[];
+  /** The menu button, where focus returns when a dialog opened from the menu closes. */
+  menuButton: RefObject<HTMLButtonElement | null>;
   lastPrepared: ReadonlyMap<string, string>;
   preparationCount: number;
   today: string;
   canRecord: boolean;
   onCooked: (recipe: Recipe) => void;
+  onView: (recipe: Recipe) => void;
+  onEdit: (recipe: Recipe) => void;
+  onAdd: () => void;
+  onRestore: (recipe: Recipe) => Promise<string | null>;
 };
 
 const itemClass =
   "flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none transition data-[highlighted]:bg-[#f1e3dc]";
 const countClass = "rounded-full bg-[#ead7d2] px-2 py-0.5 text-xs text-[#765d68]";
 
-export function AppMenu({ recipes, lastPrepared, preparationCount, today, canRecord, onCooked }: AppMenuProps) {
+export function AppMenu({
+  recipes,
+  archived,
+  menuButton,
+  lastPrepared,
+  preparationCount,
+  today,
+  canRecord,
+  onCooked,
+  onView,
+  onEdit,
+  onAdd,
+  onRestore,
+}: AppMenuProps) {
   const [openDialog, setOpenDialog] = useState<"catalog" | "history" | null>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
 
   // The dialogs open from menu items that no longer exist once the menu closes, so send focus
   // back to the menu button when a dialog is dismissed.
-  const returnFocus = useCallback((event: Event) => {
-    event.preventDefault();
-    menuButton.current?.focus();
-  }, []);
+  const returnFocus = useCallback(
+    (event: Event) => {
+      event.preventDefault();
+      menuButton.current?.focus();
+    },
+    [menuButton],
+  );
   const closeDialog = useCallback((open: boolean) => {
     if (!open) setOpenDialog(null);
   }, []);
@@ -63,6 +85,10 @@ export function AppMenu({ recipes, lastPrepared, preparationCount, today, canRec
               <span className="flex-1">View All</span>
               <span className={countClass}>{recipes.length}</span>
             </DropdownMenu.Item>
+            <DropdownMenu.Item className={itemClass} onSelect={onAdd}>
+              <Plus aria-hidden="true" className="size-4" />
+              <span className="flex-1">Add recipe</span>
+            </DropdownMenu.Item>
             <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("history")}>
               <History aria-hidden="true" className="size-4" />
               <span className="flex-1">Cooking history</span>
@@ -77,10 +103,15 @@ export function AppMenu({ recipes, lastPrepared, preparationCount, today, canRec
         onOpenChange={closeDialog}
         onCloseAutoFocus={returnFocus}
         recipes={recipes}
+        archived={archived}
         lastPrepared={lastPrepared}
         today={today}
         canRecord={canRecord}
         onCooked={onCooked}
+        onView={onView}
+        onEdit={onEdit}
+        onAdd={onAdd}
+        onRestore={onRestore}
       />
       <HistoryDialog
         open={openDialog === "history"}

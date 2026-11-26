@@ -16,6 +16,8 @@ type MealCardProps = {
   onLockChange: (mealId: string, locked: boolean) => void;
   /** Starts recording that this meal was cooked. Separate from keeping it in the plan. */
   onCooked: (meal: Recipe) => void;
+  /** Opens the recipe's saved details. */
+  onView: (meal: Recipe) => void;
 };
 
 const difficultyLabels = {
@@ -33,6 +35,7 @@ export function MealCard({
   canRecord,
   onLockChange,
   onCooked,
+  onView,
 }: MealCardProps) {
   const lockId = `lock-${meal.id}`;
 
@@ -63,7 +66,13 @@ export function MealCard({
         <div>
           <p className="mb-1 text-sm font-semibold text-[#a2545f]">{meal.cuisine}</p>
           <h2 className="text-balance font-serif text-[1.65rem] font-semibold leading-[1.08] tracking-[-0.025em] text-[#321827]">
-            {meal.name}
+            <button
+              type="button"
+              onClick={() => onView(meal)}
+              className="rounded text-left underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-[#8d4050]/25"
+            >
+              {meal.name}
+            </button>
           </h2>
           {meal.dislikedBy.length > 0 && (
             <p className="mt-3 flex items-center gap-1.5 text-sm text-[#765d68]">

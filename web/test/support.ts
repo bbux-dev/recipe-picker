@@ -6,6 +6,17 @@ const ORIGIN = "https://meals.example";
 
 export type Fault = "offline" | "lose-response" | "server-error" | "signed-out";
 
+/** jsdom's Blob is not the one the server-side Request understands, so uploads are passed as bytes. */
+function portableBody(body: BodyInit | null | undefined) {
+  if (!(body instanceof Blob) || typeof FileReader === "undefined") return body;
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(body);
+  });
+}
+
 /** A device's connection to the server, with faults and a gate to hold requests in flight. */
 export function connect(storage: MemoryStorage, serverNow: () => Date = () => new Date()) {
   const handle = createHandler({ storage, media: createMemoryMedia(), user: "household", password: "secret", now: serverNow });
@@ -29,6 +40,7 @@ export function connect(storage: MemoryStorage, serverNow: () => Date = () => ne
       const response = await handle(
         new Request(`${ORIGIN}${String(input)}`, {
           ...init,
+          body: await portableBody(init?.body),
           headers: { ...(init?.headers as Record<string, string>), Authorization: authorization, Origin: ORIGIN },
         }),
       );

@@ -1,15 +1,28 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Sparkles, UtensilsCrossed } from "lucide-react";
 import type { Recipe, Store } from "@shared/types.ts";
 import { AppMenu } from "@/components/app-menu";
 import { CookedDialog } from "@/components/cooked-dialog";
 import { MealCard } from "@/components/meal-card";
+import { RecipeDetailsDialog } from "@/components/recipe-details-dialog";
+import { RecipeDialog } from "@/components/recipe-dialog";
 import { Button } from "@/components/ui/button";
 import { useHouseholdToday } from "@/hooks/use-household-today";
 import { useMealPlannerTools } from "@/hooks/use-meal-planner-tools";
 import { activeRecipes, addPreparation, describeLastCooked, lastPreparedByRecipe, type PreparationDetails } from "@/lib/history";
 import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
+import { prepareImage } from "@/lib/image";
 import { isWithinCooldown, limitConflicts, PLAN_SIZE, selectPlan, type PlanLimit } from "@/lib/meal-selection";
+import {
+  addRecipe,
+  archivedRecipes,
+  archiveRecipe,
+  newRecipeId,
+  recipeFromForm,
+  restoreRecipe,
+  updateRecipe,
+  type RecipeForm,
+} from "@/lib/recipes";
 import { version } from "@/package.json";
 
 const STORAGE_KEY = "recipe-picker-plan-v1";
@@ -95,6 +108,14 @@ export function MealPlanner({ store }: MealPlannerProps) {
   const [lockedIds, setLockedIds] = useState<Set<string>>(stored.lockedIds);
   const [cachedAt] = useState(() => stored.cachedAt ?? Date.now());
   const [cooking, setCooking] = useState<Recipe | null>(null);
+  // Dialogs are tracked by recipe ID so they follow a rename and close if the recipe goes away.
+  const [viewingId, setViewingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | "new" | null>(null);
+  const archived = useMemo(() => archivedRecipes(store), [store]);
+  const viewing = viewingId === null ? undefined : store.recipes.find((recipe) => recipe.id === viewingId);
+  const editing = editingId === null || editingId === "new" ? undefined : store.recipes.find((recipe) => recipe.id === editingId);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<Element | null>(null);
   const catalogIds = useMemo(() => new Set(meals.map((meal) => meal.id)), [meals]);
   const plan = useMemo(
     () => planIds.map((id) => meals.find((meal) => meal.id === id)).filter((meal): meal is Recipe => Boolean(meal)),
@@ -148,6 +169,74 @@ export function MealPlanner({ store }: MealPlannerProps) {
     [client],
   );
 
+  // The recipe dialogs open from controls that may be gone by the time they close (a menu item,
+  // or a button in another dialog), so focus is sent back by hand: to the control that started
+  // it while that still exists, otherwise to the menu button.
+  const rememberOpener = useCallback(() => {
+    if (viewingId === null && editingId === null) opener.current = document.activeElement;
+  }, [editingId, viewingId]);
+  const returnFocus = useCallback((event: Event) => {
+    event.preventDefault();
+    const target = opener.current instanceof HTMLElement && opener.current.isConnected ? opener.current : menuButton.current;
+    target?.focus();
+  }, []);
+
+  const handleView = useCallback(
+    (recipe: Recipe) => {
+      rememberOpener();
+      setViewingId(recipe.id);
+    },
+    [rememberOpener],
+  );
+  const handleEdit = useCallback(
+    (recipe: Recipe) => {
+      rememberOpener();
+      setViewingId(null);
+      setEditingId(recipe.id);
+    },
+    [rememberOpener],
+  );
+  const handleAdd = useCallback(() => {
+    rememberOpener();
+    setEditingId("new");
+  }, [rememberOpener]);
+
+  // A new recipe's ID is fixed when the form is submitted, so a retried save carries the same
+  // recipe instead of adding another.
+  const handleRecipeSubmit = useCallback(
+    (form: RecipeForm) => {
+      if (editingId === null) return client.update((current) => current);
+      if (editingId !== "new") return client.update((current) => updateRecipe(current, editingId, form));
+      const recipe = recipeFromForm(form, newRecipeId(form.name, crypto.randomUUID()));
+      return client.update((current) => addRecipe(current, recipe));
+    },
+    [client, editingId],
+  );
+
+  const handleUploadPhoto = useCallback(
+    async (photo: File) => {
+      try {
+        return await client.uploadImage(await prepareImage(photo));
+      } catch (reason) {
+        return { ok: false as const, error: reason instanceof Error ? reason.message : "The photo could not be prepared." };
+      }
+    },
+    [client],
+  );
+
+  const handleArchive = useCallback(() => {
+    const archivedAt = new Date().toISOString();
+    return client.update((current) => (editingId ? archiveRecipe(current, editingId, archivedAt) : current));
+  }, [client, editingId]);
+
+  const handleRestore = useCallback(
+    async (recipe: Recipe) => {
+      const result = await client.update((current) => restoreRecipe(current, recipe.id));
+      return result.ok || result.reason === "unsaved" ? null : (result.errors[0] ?? "That recipe could not be restored.");
+    },
+    [client],
+  );
+
   const handleLockChange = useCallback((mealId: string, locked: boolean) => {
     setLockedIds((current) => {
       const next = new Set(current);
@@ -192,11 +281,17 @@ export function MealPlanner({ store }: MealPlannerProps) {
             </span>
             <AppMenu
               recipes={meals}
+              archived={archived}
+              menuButton={menuButton}
               lastPrepared={lastPrepared}
               preparationCount={store.preparations.length}
               today={today}
               canRecord={canRecord}
               onCooked={setCooking}
+              onView={handleView}
+              onEdit={handleEdit}
+              onAdd={handleAdd}
+              onRestore={handleRestore}
             />
           </div>
         </header>
@@ -238,12 +333,19 @@ export function MealPlanner({ store }: MealPlannerProps) {
               canRecord={canRecord}
               onLockChange={handleLockChange}
               onCooked={setCooking}
+              onView={handleView}
             />
           ))}
         </section>
 
         <div className="mx-auto mt-6 max-w-2xl space-y-2 text-pretty text-center text-sm text-[#765d68] empty:hidden">
-          {plan.length < PLAN_SIZE && (
+          {plan.length < planIds.length && (
+            <p>
+              {planIds.length - plan.length === 1 ? "A meal in this plan is" : "Some meals in this plan are"} no longer
+              in your recipes. Shuffle to fill the gap.
+            </p>
+          )}
+          {plan.length === planIds.length && plan.length < PLAN_SIZE && (
             <p>
               {plan.length === 0 && meals.length === 0
                 ? "There are no recipes to suggest yet."
@@ -269,6 +371,32 @@ export function MealPlanner({ store }: MealPlannerProps) {
 
         <footer className="mt-10 pb-16 text-center text-xs text-[#765d68]">Recipe Picker v{version}</footer>
       </div>
+
+      {viewing && (
+        <RecipeDetailsDialog
+          recipe={viewing}
+          lastCooked={describeLastCooked(lastPrepared.get(viewing.id), today)}
+          canRecord={canRecord && viewing.archivedAt === undefined}
+          onCooked={setCooking}
+          onEdit={handleEdit}
+          onClose={() => setViewingId(null)}
+          onCloseAutoFocus={returnFocus}
+        />
+      )}
+
+      {editingId !== null && (editingId === "new" || editing) && (
+        <RecipeDialog
+          key={editingId}
+          recipe={editing}
+          recipes={store.recipes}
+          canSave={canRecord}
+          onUploadPhoto={handleUploadPhoto}
+          onSubmit={handleRecipeSubmit}
+          onArchive={editing && editing.archivedAt === undefined ? handleArchive : undefined}
+          onClose={() => setEditingId(null)}
+          onCloseAutoFocus={returnFocus}
+        />
+      )}
 
       {cooking && (
         <CookedDialog
