@@ -18,8 +18,7 @@
     "worker": "node --experimental-strip-types infra/cloudflare/local-worker.ts",
     "hosted": "node --experimental-strip-types tools/hosted.ts",
     "preflight:cloudflare": "node --experimental-strip-types infra/cloudflare/preflight.ts",
-    "deploy:cloudflare": "node --experimental-strip-types infra/cloudflare/deploy.ts",
-    "sst:cloudflare": "node --experimental-strip-types infra/cloudflare/sst.ts"
+    "deploy:cloudflare": "node --experimental-strip-types infra/cloudflare/deploy.ts"
   },
   "devDependencies": {
     "@types/node": "22.19.19",

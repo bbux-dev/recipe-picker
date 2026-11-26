@@ -51,15 +51,11 @@ the AWS site. The preview is behind the same login.
 
 ```sh
 pnpm preflight:cloudflare                                   # read-only: token, zone, Workers, R2, hostname state
-pnpm --dir infra/cloudflare install
-pnpm sst:cloudflare secret set HouseholdPassword --stage prod < password.txt   # then delete password.txt
-pnpm sst:cloudflare diff --stage prod                       # read what will be created
-pnpm deploy:cloudflare
+cd infra/cloudflare && pnpm install
+pnpm exec sst secret set HouseholdPassword --stage prod < password.txt   # then delete password.txt
+pnpm exec sst diff --stage prod                             # read what will be created
+cd ../.. && pnpm deploy:cloudflare
 ```
-
-Run SST through `pnpm sst:cloudflare …` from the repository root, not `pnpm exec sst` in this directory. SST lets
-variables already exported in the shell win over `.env`; a shell that exports the DNS-only token used for the AWS
-site then fails with `Authentication error (10000)` even though the preflight passes. The wrapper puts `.env` first.
 
 The secret command reads the password from a file so it stays out of shell history. `password.txt` is ignored by Git.
 
