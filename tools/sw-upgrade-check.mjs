@@ -107,9 +107,10 @@ try {
   page.on("pageerror", (error) => errors.push(String(error)));
 
   await page.goto(site);
-  await page.waitForSelector("article h2", { timeout: 15000 }).catch(() => {});
-  const cards = (await page.$$("article h2")).length;
-  check(cards === 4, `the new app shows a plan on its first visit after the release (${cards} cards)`);
+  // The new app shows one card per day of the week.
+  await page.waitForSelector("article", { timeout: 15000 }).catch(() => {});
+  const cards = (await page.$$("article")).length;
+  check(cards === 7, `the new app shows the week on its first visit after the release (${cards} days)`);
   check(
     household.length > 0 && household.every((entry) => !entry.viaWorker),
     `household requests did not pass through a worker ${JSON.stringify(household)}`,
@@ -128,8 +129,8 @@ try {
   // Straight after the upgrade, with no second online load, the app must still open offline.
   await context.setOffline(true);
   await page.reload();
-  await page.waitForSelector("article h2", { timeout: 10000 }).catch(() => {});
-  check((await page.$$("article h2")).length === 4, "the upgraded app opens offline straight away");
+  await page.waitForSelector("article", { timeout: 10000 }).catch(() => {});
+  check((await page.$$("article")).length === 7, "the upgraded app opens offline straight away");
   check(await page.getByText(/Offline — showing meals/).isVisible(), "and says it is showing an offline copy");
   await context.setOffline(false);
 } finally {
