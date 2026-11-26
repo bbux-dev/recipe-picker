@@ -1,0 +1,4 @@
+# Makes this folder its own pnpm root, like web/ and admin/. Without it, pnpm treats the
+# repository root as the workspace and runs the root's older `sst` (used for the AWS stack).
+allowBuilds:
+  esbuild: false
