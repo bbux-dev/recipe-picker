@@ -68,7 +68,7 @@ Requirements and verification evidence are the durable artifacts; planning and s
 ## Current Product and Migration Context
 
 - The deployed app (from `main`) is still the public static site with a bundled catalog and no backend. On this
-  branch (migration plan Phases 1–5) the app loads recipes and cooking history from the household API, records
+  branch (migration plan Phases 1–6) the app loads recipes and cooking history from the household API, records
   preparations through **Cooked this**, and has a History screen. That API runs only locally so far; this branch
   cannot be deployed to the static AWS hosting. Suggestions and locks remain temporary device-local state.
 - Suggestions use cooking history: meals cooked within the household's `repeatCooldownDays` are picked only when
@@ -79,7 +79,9 @@ Requirements and verification evidence are the durable artifacts; planning and s
   The menu also has **Export household data** and **Clear this device's data**.
 - `admin/` still edits `web/data/meals.json`, which is only the seed source. It does not change a seeded household;
   retiring or repurposing it is undecided.
-- Not implemented yet: all Cloudflare infrastructure (Phases 6–7).
+- The Cloudflare release is prepared but not deployed: `infra/cloudflare/` holds the Worker, a separate SST app
+  (`mealpicker-cloudflare`), a read-only preflight, a deploy script, and the operator runbook. Its `sst.config.ts`
+  has never been applied. Phase 7 (provisioning, seeding, cutover) is Brian-run.
 - The requested next direction is durable preparation history, history-aware suggestions, and easy recipe entry.
   The proposal is in `.planning/meal-history-cloudflare-migration-plan.md`, drawing on `../trip-planner`.
 - Distinguish proposed behavior from implemented behavior. The migration plan's shared login, cooldown, household
@@ -102,7 +104,12 @@ Requirements and verification evidence are the durable artifacts; planning and s
 - `server/handler.ts` is the household API on web-standard Request/Response with injected storage, clock, and
   media IDs. `server/storage.ts` defines the conditional-write contract; correctness across instances must come
   from that contract, never an in-memory lock. `server/file-storage.ts` and `server/local.ts` are the local runtime;
-  `server/memory-storage.ts` is the conditional fake for tests. There is no Worker or R2 adapter yet.
+  `server/memory-storage.ts` is the conditional fake for tests. `server/r2-storage.ts` is the R2 adapter:
+  create-only writes use `If-None-Match: *` and replacements use `etagMatches`.
+- `infra/cloudflare/worker.ts` is the Worker entry. It decides which static paths are public (`isPublicPath`), maps
+  `/` to `index.html`, sets cache and security headers, and hands everything else to the shared handler. Its tests
+  run the real bundle in Miniflare with a real local R2 bucket; `local-worker.ts` (`pnpm worker`) does the same for
+  manual and browser checks. `tools/hosted.ts` holds operator tools that work only through the API.
 - `web/lib/store-client.ts` is the only writer to the API: one save in flight, queued edits, reconciliation after
   an unconfirmed save, paused saving on conflict, and a read-only snapshot when the server is unreachable. Components
   reach it through `web/lib/household-context.ts`; `web/components/app.tsx` owns loading and refresh-on-focus.
@@ -209,11 +216,13 @@ pnpm typecheck                             # Root SST config; requires generated
 pnpm check:shared                          # shared/ + server/ + tools/ typecheck and root Vitest suite
 pnpm seed                                  # Validate catalog -> store conversion; optional output path
 pnpm seed data/store.json && pnpm api      # Local household API: http://127.0.0.1:8787 (proxied by web dev)
+pnpm worker                                # The real Worker locally: http://127.0.0.1:8788 (needs web/dist built)
+pnpm hosted verify                         # Check a running copy named by MEALPICKER_ORIGIN; also import/export/restore
 pnpm --dir web preview                     # Built app: http://localhost:4173
 node tools/smoke.mjs http://localhost:4173/  # Run against the separate preview process, with `pnpm api` running
 ```
 
-Root `pnpm test` covers only `shared/`, `server/`, and `tools/`; there is no root `build` or unified `check` script today. Do not report proposed backend, migration,
+Root `pnpm test` covers `shared/`, `server/`, `tools/`, and `infra/cloudflare/`; there is no root `build` or unified `check` script today. Do not report proposed backend, migration,
 or browser-suite commands as available until they are implemented. Keep README instructions accurate as tooling changes.
 
 ## Offline Behavior and Deployment

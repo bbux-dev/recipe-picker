@@ -1,0 +1,12 @@
+{
+  "name": "mealpicker-cloudflare",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.1.2",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "devDependencies": {
+    "sst": "4.17.2"
+  }
+}

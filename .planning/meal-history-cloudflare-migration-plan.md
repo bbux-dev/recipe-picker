@@ -1,6 +1,6 @@
 # Recipe Picker: cooking history and Cloudflare migration
 
-Status: Phases 1–5 implemented locally (shared model, API with local storage, store client, **Cooked this**, History, history-aware suggestions, in-app recipe editor with photo upload, export, device clearing, verified v3 service-worker upgrade). Phases 6–7 remain proposed. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
+Status: Phases 1–5 implemented locally (shared model, API with local storage, store client, **Cooked this**, History, history-aware suggestions, in-app recipe editor with photo upload, export, device clearing, verified v3 service-worker upgrade). Phase 6 (Cloudflare release preparation) is implemented and tested locally but nothing is deployed; `infra/cloudflare/sst.config.ts` has never been applied. Phase 7 is the operator-run release, described in `infra/cloudflare/README.md`. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
 Date: 2026-11-17.
 Inspected checkouts: `recipe-picker` at `9638867`; `../trip-planner` at `85abfb8`.
 
@@ -308,6 +308,13 @@ Decisions taken while implementing Phases 1–2 (revisit if they prove wrong):
 - Verified upgrade from the deployed v3 worker: before the fix, the v3 worker intercepted the first `/api/store` request, cached it, and was still in control twelve seconds later. Now household requests wait for an update check and the new worker's takeover (at most four seconds), any cached `/api/` or `/media/` entries are deleted on startup, and the new worker is asked for the page's scripts and styles so the app opens offline straight after an upgrade or first install.
 - The worker matches cached static files with `ignoreVary`. `vite preview` answers with `Vary: Origin`, which made cached scripts miss for the page's own requests and broke offline launches after a first visit.
 - `admin/` is left in place and still edits only the seed catalog. Retiring it is a separate decision.
+- Cloudflare (Phase 6): only the page, `/api/*`, and `/media/*` are behind the login. `sw.js`, the manifest, icons, and `/assets/*` (build files and the 44 original photos) are public, because browsers request the manifest, icons, and service worker without credentials and a login wall there breaks installing and updating the app. Uploaded photos under `/media/` stay private.
+- R2 create-only writes use `If-None-Match: *` passed as `Headers`; Cloudflare documents the wildcard only for that header, not for `etagDoesNotMatch`. Replacements use `etagMatches` with the unquoted etag. Both were confirmed in the local Workers runtime, including racing creates and racing saves.
+- The Cloudflare SST app is `mealpicker-cloudflare` with `sst` 4.17.2 and the Cloudflare provider 6.22.0, the pair `../trip-planner` deploys with. It lives in `infra/cloudflare/` with its own install so the root's pinned SST for AWS is unchanged.
+- The hostname is claimed only when `MEALPICKER_DOMAIN=mealpicker.bxtn.dev` is set. Unset, a deploy gives a login-protected `workers.dev` preview and the preflight confirms the live hostname will not be touched.
+- Seeding, export, and restore go through the API (`pnpm hosted …`), never by writing bucket objects, so validation, the create-only guard, backups, and revision conflicts all apply. Restore submits at the current revision.
+- Backups have no automatic retention; ninety days is the documented minimum if they are ever pruned by hand.
+- The proposed cutover deletes the AWS-managed CNAME by hand, which leaves the AWS stack's state out of step with DNS. The runbook says not to redeploy that stack without `sst refresh`. This sequence has not been rehearsed.
 
 These are proposed product defaults, not blockers to producing the local implementation. Confirm the public-access change and cloud release choices before publishing.
 

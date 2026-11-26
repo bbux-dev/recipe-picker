@@ -104,6 +104,23 @@ node tools/smoke.mjs https://mealpicker.bxtn.dev/   # browser smoke test against
 
 The stage is protected and its resources are retained if it is ever removed.
 
+That AWS deployment serves `main`. This branch needs the household API, so it is prepared for Cloudflare instead:
+one Worker in front of the web build and a private R2 bucket, as a separate SST app in
+[`infra/cloudflare/`](infra/cloudflare/). Nothing there has been deployed. Its
+[runbook](infra/cloudflare/README.md) covers credentials, a preview deploy that leaves the live site alone,
+seeding, the cutover, rollback, and recovery.
+
+To run the real Worker locally, in the Workers runtime with a local R2 bucket:
+
+```shell
+pnpm --dir web build
+HOUSEHOLD_PASSWORD=localpass pnpm worker     # http://127.0.0.1:8788, bucket kept in data/worker
+```
+
+`pnpm hosted <verify | import | export | restore>` are operator tools that work through the API of any running
+copy, local or hosted, chosen with `MEALPICKER_ORIGIN`. `pnpm preflight:cloudflare` and `pnpm deploy:cloudflare`
+contact Cloudflare and are for the operator to run.
+
 ## Legacy desktop prototype
 
 The original Python/PySide6 implementation and its unfinished MVC experiment are preserved under [`archive/desktop-prototype/`](archive/desktop-prototype/README.md). The React app does not depend on them.

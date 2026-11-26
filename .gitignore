@@ -106,3 +106,11 @@ docs/datacraft.supplier.rst
 
 # Local household database, uploaded media, and seed/export output
 /data/
+
+# Cloudflare SST app: provider downloads, the copied site, and its dependencies
+/infra/cloudflare/.sst/
+/infra/cloudflare/.site/
+/infra/cloudflare/node_modules/
+/infra/cloudflare/sst-env.d.ts
+# A file holding a password on its way into `sst secret set`
+password.txt

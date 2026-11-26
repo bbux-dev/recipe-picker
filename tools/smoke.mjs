@@ -5,6 +5,8 @@
 // Locally: seed a throwaway household, then run the API and the built app against it:
 //   DATA_DIR=$(mktemp -d); pnpm seed "$DATA_DIR/store.json"; DATA_DIR="$DATA_DIR" pnpm api
 //   pnpm --dir web build && pnpm --dir web preview
+// Against the Worker (`pnpm worker`, or a hosted site) set HOUSEHOLD_USER and HOUSEHOLD_PASSWORD so the
+// browser can sign in; `vite preview` signs in through its proxy and needs neither.
 // The cooking-record and recipe steps write to that household, so they run only against localhost
 // unless SMOKE_WRITE=1. Never point them at a household whose history matters.
 import { fileURLToPath } from "node:url";
@@ -12,7 +14,11 @@ import { chromium } from "playwright-core";
 const url = process.argv[2];
 if (!url) throw new Error("Usage: node tools/smoke.mjs <url>");
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome" });
-const ctx = await browser.newContext();
+// A deployment behind the household login: answer its sign-in prompt with these, as a person would.
+const login = process.env.HOUSEHOLD_PASSWORD
+  ? { username: process.env.HOUSEHOLD_USER ?? "household", password: process.env.HOUSEHOLD_PASSWORD }
+  : undefined;
+const ctx = await browser.newContext(login ? { httpCredentials: login } : {});
 await ctx.addInitScript(() => {
   window.__cspViolations = [];
   document.addEventListener("securitypolicyviolation", (e) => window.__cspViolations.push(`${e.violatedDirective} ${e.blockedURI}`));
