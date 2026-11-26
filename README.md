@@ -39,6 +39,13 @@ pnpm admin
 Open `http://127.0.0.1:5174`. Recipe edits update `web/data/meals.json` and image uploads are saved under `web/public/assets/`.
 That file is now the seed source only: edits reach a household when it is first seeded, not an existing `data/store.json`.
 
+Day to day, manage recipes in the app itself: **Add recipe** in the menu or in **All meals**, the pencil beside a
+recipe to edit or archive it, and **Archived** at the bottom of **All meals** to restore one. Only a name is
+required. A photo is resized in the browser, uploaded to `media/` in the data directory, and referenced by path.
+**Export household data** in the menu downloads the household JSON; uploaded photos are separate files in `media/`
+and are not inside it. **Clear this device's data** removes the offline copy, suggestions, and drafts from the
+browser without changing the household.
+
 ## Verify it
 
 ```shell
@@ -65,6 +72,14 @@ For a browser check of the built app, including recording a meal, reloading, and
 DATA_DIR=$(mktemp -d); pnpm seed "$DATA_DIR/store.json"; DATA_DIR="$DATA_DIR" pnpm api   # terminal 1
 pnpm --dir web build && pnpm --dir web preview                                          # terminal 2
 node tools/smoke.mjs http://localhost:4173/                                              # terminal 3
+```
+
+To check that a browser with an older build installed upgrades safely (service worker takeover, no household data
+in its caches, and an offline launch straight after), build the older commit's `web/` somewhere and run, with the
+API still up:
+
+```shell
+node tools/sw-upgrade-check.mjs <old web/dist> web/dist
 ```
 
 ## Hosting

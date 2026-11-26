@@ -68,14 +68,18 @@ Requirements and verification evidence are the durable artifacts; planning and s
 ## Current Product and Migration Context
 
 - The deployed app (from `main`) is still the public static site with a bundled catalog and no backend. On this
-  branch (migration plan Phases 1–4) the app loads recipes and cooking history from the household API, records
+  branch (migration plan Phases 1–5) the app loads recipes and cooking history from the household API, records
   preparations through **Cooked this**, and has a History screen. That API runs only locally so far; this branch
   cannot be deployed to the static AWS hosting. Suggestions and locks remain temporary device-local state.
 - Suggestions use cooking history: meals cooked within the household's `repeatCooldownDays` are picked only when
   nothing else fits, and are then marked **Recent repeat**. A plan is chosen once; later history changes update
   labels but do not reshuffle what is on screen.
-- Not implemented yet: the in-app recipe editor and photo upload UI (Phase 5) and all Cloudflare infrastructure
-  (Phases 6–7).
+- Recipes are added, edited, archived, and restored in the app (menu and **All meals**), by stable ID, with an
+  optional photo uploaded through the API. Archived recipes leave suggestions and the catalog but stay in history.
+  The menu also has **Export household data** and **Clear this device's data**.
+- `admin/` still edits `web/data/meals.json`, which is only the seed source. It does not change a seeded household;
+  retiring or repurposing it is undecided.
+- Not implemented yet: all Cloudflare infrastructure (Phases 6–7).
 - The requested next direction is durable preparation history, history-aware suggestions, and easy recipe entry.
   The proposal is in `.planning/meal-history-cloudflare-migration-plan.md`, drawing on `../trip-planner`.
 - Distinguish proposed behavior from implemented behavior. The migration plan's shared login, cooldown, household
@@ -102,8 +106,13 @@ Requirements and verification evidence are the durable artifacts; planning and s
 - `web/lib/store-client.ts` is the only writer to the API: one save in flight, queued edits, reconciliation after
   an unconfirmed save, paused saving on conflict, and a read-only snapshot when the server is unreachable. Components
   reach it through `web/lib/household-context.ts`; `web/components/app.tsx` owns loading and refresh-on-focus.
-- The UI model is the shared `Recipe` (`@shared/*` alias). `web/lib/history.ts` holds pure history selectors and
-  edits; callers create record IDs and timestamps. `web/data/meals.json` is only the seed source now.
+- The UI model is the shared `Recipe` (`@shared/*` alias). `web/lib/history.ts` and `web/lib/recipes.ts` hold pure
+  selectors and edits; callers create IDs and timestamps. `web/data/meals.json` is only the seed source now.
+- Device-local storage has four separate keys: the suggestion plan (`recipe-picker-plan-v1`, one hour), the offline
+  household snapshot, unsaved household edits, and one unfinished recipe form draft. `web/lib/device-data.ts` clears
+  them all; add any new key there.
+- `web/lib/service-worker.ts` registers the worker and holds back household requests until no worker from an older
+  release can intercept them. `web/src/main.tsx` wires it into the store client's fetcher.
 - `web/test/` holds test support that runs components against the real API handler over in-memory storage.
   Keep format conversion at boundaries rather than spreading snake_case/camelCase or image-path conversions through UI code.
 - `admin/server/` owns Node filesystem operations; `admin/shared/` holds editor contracts; `admin/src/` owns the editor UI.
@@ -169,8 +178,11 @@ rules, broad refactors, hosting changes, and releases warrant broader coverage.
   browser or filesystem data survives reloads or failed writes.
 - `tools/smoke.mjs` is the current Playwright-based browser smoke script against an already-running URL with the
   household API reachable at the same origin. It requires a Chrome binary, optionally configured with `CHROME_PATH`;
-  it is not a configured Playwright test suite. Its cooking-record steps write to the household and run only against
-  localhost unless `SMOKE_WRITE=1`; point it at a throwaway `DATA_DIR`.
+  it is not a configured Playwright test suite. Its cooking-record and recipe steps write to the household and run
+  only against localhost unless `SMOKE_WRITE=1`; point it at a throwaway `DATA_DIR`.
+- `tools/sw-upgrade-check.mjs <old dist> <new dist>` installs an older build in Chrome, then serves the new one at
+  the same origin and checks the takeover, caches, and an immediate offline launch. Run it when `web/public/sw.js`,
+  `web/lib/service-worker.ts`, or the API routes change.
 - Inspect smoke assertions against the intended behavior before treating them as release evidence. Resolve stale
   assertions against requirements, and report failures honestly rather than assuming the script is authoritative.
 - For UI/cache changes, check the built app, CSP behavior, offline reload after caching, and upgrade from a previously

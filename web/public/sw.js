@@ -1,6 +1,10 @@
 // Bump CACHE_NAME for releases that change sw.js behavior or need to drop old cached files.
 const CACHE_NAME = "recipe-picker-v4";
 const APP_SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
+// These are this origin's own static files, the same for every kind of request. Without this, a
+// server that answers with `Vary: Origin` makes a file cached by one request miss for another,
+// and the app fails to open offline.
+const MATCH = { ignoreVary: true };
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
@@ -38,13 +42,13 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match("/")),
+        .catch(() => caches.match("/", MATCH)),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.match(request, MATCH).then((cached) => {
       const network = fetch(request).then((response) => {
         if (response.ok) {
           const copy = response.clone();

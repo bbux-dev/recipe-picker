@@ -5,8 +5,9 @@
 // Locally: seed a throwaway household, then run the API and the built app against it:
 //   DATA_DIR=$(mktemp -d); pnpm seed "$DATA_DIR/store.json"; DATA_DIR="$DATA_DIR" pnpm api
 //   pnpm --dir web build && pnpm --dir web preview
-// The cooking-record steps write to that household, so they run only against localhost
+// The cooking-record and recipe steps write to that household, so they run only against localhost
 // unless SMOKE_WRITE=1. Never point them at a household whose history matters.
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 const url = process.argv[2];
 if (!url) throw new Error("Usage: node tools/smoke.mjs <url>");
@@ -81,8 +82,48 @@ if (canWrite) {
   await history.getByRole("button", { name: "Close cooking history" }).click();
   await history.waitFor({ state: "detached" });
   ok((await historyCount()) === before, "removing the record restores the earlier history");
+
+  // Add a recipe with a photo, find it, then archive it. Each run leaves one archived recipe behind.
+  const recipeName = `Smoke test ${Date.now()}`;
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("menuitem", { name: /Add recipe/ }).click();
+  const recipeForm = page.getByRole("dialog", { name: "Add recipe" });
+  await recipeForm.getByLabel("Recipe name").fill(recipeName);
+  await recipeForm.getByLabel("Choose a photo").setInputFiles(fileURLToPath(new URL("../web/public/assets/tacos.webp", import.meta.url)));
+  const previewed = await page
+    .waitForFunction(() => {
+      const preview = document.querySelector("img[alt='Recipe photo']");
+      return preview?.complete && preview.naturalWidth > 0;
+    }, null, { timeout: 5000 })
+    .then(() => true, () => false);
+  ok(previewed, "a chosen photo previews before it is uploaded");
+  await recipeForm.getByRole("button", { name: "Save recipe" }).click();
+  await recipeForm.waitFor({ state: "detached" });
+
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("menuitem", { name: /View All/ }).click();
+  const meals = page.getByRole("dialog", { name: "All meals" });
+  await meals.getByLabel("Search recipes").fill(recipeName);
+  const added = meals.getByRole("article");
+  ok((await added.count()) === 1, "the new recipe is found by searching the catalog");
+  const photo = await added
+    .locator("img")
+    .evaluate(async (image) => {
+      await image.decode().catch(() => undefined);
+      return { path: new URL(image.src).pathname, loaded: image.naturalWidth > 0 };
+    })
+    .catch(() => ({ path: "", loaded: false }));
+  ok(photo.loaded && /^\/media\/[0-9a-f]{32}\.webp$/.test(photo.path), `its uploaded photo is served (${photo.path})`);
+
+  await meals.getByRole("button", { name: `Edit ${recipeName}` }).click();
+  await page.getByRole("dialog", { name: "Edit recipe" }).getByRole("button", { name: "Archive recipe" }).click();
+  await page.getByRole("dialog", { name: "Edit recipe" }).waitFor({ state: "detached" });
+  await meals.getByText("No matching recipes.").waitFor();
+  ok(await meals.getByRole("button", { name: `Restore ${recipeName}` }).isVisible(), "archiving removes it from the catalog and offers a restore");
+  await page.getByRole("button", { name: "Close all meals" }).click();
+  await meals.waitFor({ state: "detached" });
 } else {
-  console.log("SKIP cooking-record steps (not localhost; set SMOKE_WRITE=1 to run them)");
+  console.log("SKIP cooking-record and recipe steps (not localhost; set SMOKE_WRITE=1 to run them)");
   await page.reload({ waitUntil: "networkidle" });
 }
 ok((await page.getByRole("checkbox", { checked: true }).count()) === 0, "an explicit reload starts a fresh plan without locks");

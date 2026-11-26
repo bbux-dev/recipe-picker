@@ -1,6 +1,6 @@
 # Recipe Picker: cooking history and Cloudflare migration
 
-Status: Phases 1–4 implemented locally (shared model, API with local storage, store client, **Cooked this**, History, history-aware suggestions). Phases 5–7 remain proposed. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
+Status: Phases 1–5 implemented locally (shared model, API with local storage, store client, **Cooked this**, History, history-aware suggestions, in-app recipe editor with photo upload, export, device clearing, verified v3 service-worker upgrade). Phases 6–7 remain proposed. No infrastructure changes made; this branch needs the API and is not deployable to the static AWS site.
 Date: 2026-11-17.
 Inspected checkouts: `recipe-picker` at `9638867`; `../trip-planner` at `85abfb8`.
 
@@ -299,6 +299,15 @@ Decisions taken while implementing Phases 1–2 (revisit if they prove wrong):
 - A meal cooked exactly `repeatCooldownDays` days ago is outside the cooldown (seven days means the same weekday last week is available again). A cooldown of 0 turns recency off.
 - Only new fallback picks are marked **Recent repeat**; a meal the household locks or cooks from the visible plan is not. The mark is kept with the device's plan cache and drops if the record that caused it is removed.
 - A plan that cannot be restored from the device cache now drops its locks too, and the header counts only locks on visible meals.
+- Recipe editor (Phase 5): new recipe IDs are a readable slug plus eight random hex digits, fixed when the form is submitted. A second recipe with the same name is refused; if the name belongs to an archived recipe the form says to restore it.
+- A photo is uploaded when the form is saved, not when it is chosen, so cancelling leaves no orphan. The uploaded path is kept in the form, so a failed recipe save does not upload again.
+- The recipe form keeps one draft per device until it is saved or discarded. Closing the form keeps the draft; **Discard draft** is the explicit way to drop it. A chosen but not yet uploaded photo is not part of the draft.
+- Archiving is immediate, without a confirmation prompt, because **Archived** in the catalog restores it unchanged. A plan that loses a meal to archiving shows the gap with a reason; it is filled on the next shuffle rather than reshuffled automatically.
+- The in-app export is the household JSON only. Uploaded photos live in `media/` and must be copied separately; the Phase 6 recovery procedure has to cover both.
+- **Clear this device's data** cannot sign the browser out (HTTP Basic auth has no sign-out), so it stops at a screen that says so instead of reloading into the app, which would cache the household again.
+- Verified upgrade from the deployed v3 worker: before the fix, the v3 worker intercepted the first `/api/store` request, cached it, and was still in control twelve seconds later. Now household requests wait for an update check and the new worker's takeover (at most four seconds), any cached `/api/` or `/media/` entries are deleted on startup, and the new worker is asked for the page's scripts and styles so the app opens offline straight after an upgrade or first install.
+- The worker matches cached static files with `ignoreVary`. `vite preview` answers with `Vary: Origin`, which made cached scripts miss for the page's own requests and broke offline launches after a first visit.
+- `admin/` is left in place and still edits only the seed catalog. Retiring it is a separate decision.
 
 These are proposed product defaults, not blockers to producing the local implementation. Confirm the public-access change and cloud release choices before publishing.
 
