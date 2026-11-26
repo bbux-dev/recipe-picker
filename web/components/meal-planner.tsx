@@ -362,7 +362,7 @@ export function MealPlanner({ store }: MealPlannerProps) {
 
         <section className="mb-8 grid items-end gap-6 lg:grid-cols-[1fr_auto]">
           <div className="max-w-3xl">
-            <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="mb-3 flex flex-wrap items-center gap-1.5 sm:gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -373,8 +373,8 @@ export function MealPlanner({ store }: MealPlannerProps) {
               >
                 <ChevronLeft aria-hidden="true" className="size-5" />
               </Button>
-              <p aria-live="polite" className="flex items-center gap-2 px-1 text-sm font-bold uppercase tracking-[0.14em] text-[#9b4e5b]">
-                <CalendarDays aria-hidden="true" className="size-4" />
+              <p aria-live="polite" className="flex items-center gap-2 px-1 text-xs font-bold uppercase tracking-[0.08em] text-[#9b4e5b] sm:text-sm sm:tracking-[0.14em]">
+                <CalendarDays aria-hidden="true" className="hidden size-4 sm:block" />
                 {weekName} · {weekLabel}
               </p>
               <Button
@@ -447,7 +447,7 @@ export function MealPlanner({ store }: MealPlannerProps) {
           </p>
         )}
 
-        <section aria-label="Dinner plan for the week" className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <section aria-label="Dinner plan for the week" className="grid gap-2.5 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
           {weekdays.map((day) => {
             const dinner = dinnerOn(day);
             const date = dateOfWeekday(weekOf, day);

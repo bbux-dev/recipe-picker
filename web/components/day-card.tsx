@@ -62,15 +62,17 @@ export function DayCard({
     </>
   );
 
+  // Below the `sm` width a day is one compact row (thumbnail, text, small controls) so the whole
+  // week reads like a list; from `sm` up it is a photo card.
   if (dinner === null || dinner.kind === "missing") {
     return (
       <article
         aria-label={dayName}
-        className="flex min-h-40 flex-col justify-between gap-4 rounded-[1.75rem] border-2 border-dashed border-[#d7bbb4] bg-white/40 p-5"
+        className="flex items-center justify-between gap-3 rounded-2xl border-2 border-dashed border-[#d7bbb4] bg-white/40 p-3 pl-4 sm:min-h-40 sm:flex-col sm:items-stretch sm:gap-4 sm:rounded-[1.75rem] sm:p-5"
       >
-        <div>
+        <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#633447]">{dayLabel}</p>
-          <p className="mt-2 text-sm text-[#765d68]">
+          <p className="mt-1 text-sm text-[#765d68] sm:mt-2">
             {dinner === null ? "Nothing planned." : "The recipe planned here is no longer in your recipes."}
           </p>
         </div>
@@ -79,10 +81,10 @@ export function DayCard({
           variant="outline"
           aria-label={`Choose dinner for ${dayName}`}
           onClick={onChange}
-          className={`${actionClass} w-full flex-none`}
+          className={`${actionClass} flex-none sm:w-full`}
         >
           <Plus aria-hidden="true" className="size-4" />
-          Choose dinner
+          Choose<span className="hidden sm:inline"> dinner</span>
         </Button>
       </article>
     );
@@ -94,37 +96,43 @@ export function DayCard({
   return (
     <article
       aria-label={dayName}
-      className="group flex flex-col overflow-hidden rounded-[1.75rem] border border-white/60 bg-white shadow-[0_22px_70px_-35px_rgba(50,23,35,0.55)]"
+      className="group relative flex overflow-hidden rounded-2xl border border-white/60 bg-white shadow-[0_22px_70px_-35px_rgba(50,23,35,0.55)] sm:flex-col sm:rounded-[1.75rem]"
     >
-      <div className={`relative overflow-hidden bg-[#eaded5] ${dinner.kind === "out" ? "h-28" : "aspect-[16/9] sm:aspect-[4/3]"}`}>
+      <div
+        className={`relative w-20 shrink-0 self-stretch overflow-hidden bg-[#eaded5] sm:w-auto ${dinner.kind === "out" ? "sm:h-28" : "sm:aspect-[4/3]"}`}
+      >
         {dinner.kind === "recipe" && dinner.recipe.image ? (
-          <img src={dinner.recipe.image} alt="" className="h-full w-full object-cover" />
+          <img src={dinner.recipe.image} alt="" className="absolute inset-0 h-full w-full object-cover" />
         ) : (
           <span
-            className={`grid h-full w-full place-items-center ${dinner.kind === "out" ? "bg-[#321827] text-[#ffd88d]" : "text-[#b89a92]"}`}
+            className={`absolute inset-0 grid place-items-center ${dinner.kind === "out" ? "bg-[#321827] text-[#ffd88d]" : "text-[#b89a92]"}`}
           >
             {dinner.kind === "out" ? (
-              <StoreIcon aria-hidden="true" className="size-10" />
+              <StoreIcon aria-hidden="true" className="size-8 sm:size-10" />
             ) : (
-              <UtensilsCrossed aria-hidden="true" className="size-14" />
+              <UtensilsCrossed aria-hidden="true" className="size-8 sm:size-14" />
             )}
           </span>
         )}
-        {dinner.kind === "recipe" && <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/65 to-transparent" />}
-        <span className="absolute left-4 top-4 rounded-full bg-[#fff8ee]/92 px-3 py-1 text-xs font-bold uppercase tracking-[0.12em] text-[#633447] backdrop-blur">
-          {dayLabel}
-        </span>
         {dinner.kind === "recipe" && (
-          <span className="absolute bottom-4 left-4 rounded-full bg-black/35 px-3 py-1 text-sm font-medium text-white backdrop-blur-md">
-            {difficultyLabels[dinner.recipe.difficulty]}
-          </span>
+          <>
+            <div className="absolute inset-x-0 bottom-0 hidden h-28 bg-gradient-to-t from-black/65 to-transparent sm:block" />
+            <span className="absolute bottom-4 left-4 hidden rounded-full bg-black/35 px-3 py-1 text-sm font-medium text-white backdrop-blur-md sm:block">
+              {difficultyLabels[dinner.recipe.difficulty]}
+            </span>
+          </>
         )}
       </div>
 
-      <div className="flex flex-1 flex-col justify-between gap-5 p-5">
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5 p-3 sm:gap-5 sm:p-5">
         <div>
-          <p className="mb-1 text-sm font-semibold text-[#a2545f]">{dinner.kind === "recipe" ? dinner.recipe.cuisine : "Eating out"}</p>
-          <h2 className="text-balance font-serif text-[1.5rem] font-semibold leading-[1.1] tracking-[-0.025em] text-[#321827]">
+          <p className="mb-0.5 text-[0.7rem] font-bold uppercase tracking-[0.12em] text-[#633447] sm:absolute sm:left-4 sm:top-4 sm:mb-0 sm:rounded-full sm:bg-[#fff8ee]/92 sm:px-3 sm:py-1 sm:text-xs sm:backdrop-blur">
+            {dayLabel}
+          </p>
+          <p className={`mb-0.5 text-xs font-semibold text-[#a2545f] sm:mb-1 sm:block sm:text-sm ${dinner.kind === "recipe" ? "hidden" : ""}`}>
+            {dinner.kind === "recipe" ? dinner.recipe.cuisine : "Eating out"}
+          </p>
+          <h2 className="text-balance font-serif text-lg font-semibold leading-[1.15] tracking-[-0.02em] text-[#321827] sm:text-[1.5rem] sm:leading-[1.1] sm:tracking-[-0.025em]">
             {dinner.kind === "recipe" ? (
               <button
                 type="button"
@@ -138,17 +146,17 @@ export function DayCard({
             )}
           </h2>
           {dinner.kind === "out" && !dinner.place && (
-            <p className="mt-2 text-sm text-[#765d68]">No place chosen yet.</p>
+            <p className="mt-1 text-xs text-[#765d68] sm:mt-2 sm:text-sm">No place chosen yet.</p>
           )}
           {dinner.kind === "recipe" && dinner.recipe.dislikedBy.length > 0 && (
-            <p className="mt-3 flex items-center gap-1.5 text-sm text-[#765d68]">
-              <Users aria-hidden="true" className="size-4" />
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-[#765d68] sm:mt-3 sm:text-sm">
+              <Users aria-hidden="true" className="size-3.5 shrink-0 sm:size-4" />
               Not a favorite for {dinner.recipe.dislikedBy.join(", ")}
             </p>
           )}
           {dinner.kind === "recipe" && lastCooked && (
-            <p className="mt-3 flex flex-wrap items-center gap-1.5 text-sm text-[#765d68]">
-              <CalendarCheck aria-hidden="true" className="size-4" />
+            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#765d68] sm:mt-3 sm:text-sm">
+              <CalendarCheck aria-hidden="true" className="size-3.5 sm:size-4" />
               {lastCooked}
               {recentRepeat && (
                 <span className="rounded-full bg-[#fbe9d2] px-2 py-0.5 text-xs font-bold text-[#8a4b12]">Recent repeat</span>
@@ -157,15 +165,15 @@ export function DayCard({
           )}
         </div>
 
-        <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:block sm:space-y-2">
           {lock && dinner.kind === "recipe" && (
             <label
               htmlFor={lockId}
-              className="flex cursor-pointer items-center justify-between rounded-2xl bg-[#f7eee8] px-4 py-3 text-sm font-semibold text-[#573344] transition hover:bg-[#f1e3dc]"
+              className="flex h-11 cursor-pointer items-center justify-between gap-2 rounded-2xl bg-[#f7eee8] px-2.5 text-sm font-semibold text-[#573344] transition hover:bg-[#f1e3dc] sm:h-auto sm:px-4 sm:py-3"
             >
               <span className="flex items-center gap-2">
                 {lock.locked ? <Lock aria-hidden="true" className="size-4" /> : <LockOpen aria-hidden="true" className="size-4" />}
-                {lock.locked ? "Keeping this one" : "Keep this one"}
+                <span className="hidden sm:inline">{lock.locked ? "Keeping this one" : "Keep this one"}</span>
               </span>
               <Checkbox
                 id={lockId}
@@ -176,10 +184,16 @@ export function DayCard({
               />
             </label>
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" aria-label={`Change dinner for ${dayName}`} onClick={onChange} className={actionClass}>
+          <div className="flex gap-1.5 sm:flex-wrap sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              aria-label={`Change dinner for ${dayName}`}
+              onClick={onChange}
+              className={`${actionClass} flex-none sm:flex-1`}
+            >
               <Pencil aria-hidden="true" className="size-4" />
-              Change
+              <span className="hidden sm:inline">Change</span>
             </Button>
             <Button
               type="button"
@@ -189,7 +203,7 @@ export function DayCard({
               aria-label={`Every ${dayName}`}
               title={usual ? `New weeks start with this on ${dayName}` : `Start every new week with this on ${dayName}`}
               onClick={() => onUsualChange(!usual)}
-              className={`${actionClass} ${usual ? "border-[#8d4050] bg-[#8d4050] text-white hover:bg-[#753344] hover:text-white" : ""}`}
+              className={`${actionClass} flex-none px-2.5 sm:flex-1 sm:px-3 ${usual ? "border-[#8d4050] bg-[#8d4050] text-white hover:bg-[#753344] hover:text-white" : ""}`}
             >
               <Repeat aria-hidden="true" className="size-4" />
               Every {dayName.slice(0, 3)}
