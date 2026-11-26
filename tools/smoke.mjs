@@ -166,8 +166,11 @@ if (canWrite) {
 } else {
   console.log("SKIP plan-saving and recipe steps (not localhost; set SMOKE_WRITE=1 to run them)");
 }
+// A reload opens the week being planned again, so go forward to the unsaved week after it.
 await openUnsavedWeek();
+await week.getByRole("checkbox", { checked: false }).first().click();
 await page.reload({ waitUntil: "networkidle" });
+for (let step = 0; step < weeksAhead; step += 1) await page.getByRole("button", { name: "Next week" }).click();
 ok((await lockedCount()) === lockedAtStart, "an explicit reload starts a fresh plan without the locks added");
 ok((await week.getByRole("article").count()) === 7, "seven days after reload");
 

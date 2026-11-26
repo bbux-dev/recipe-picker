@@ -3,11 +3,11 @@ import type { DraftPersistence, SnapshotPersistence } from "@/lib/store-client";
 /** Unsaved household edits. Unlike the suggestion cache, this has no expiry and survives reloads. */
 export const DRAFT_STORAGE_KEY = "recipe-picker-draft-v1";
 /** The last server-confirmed household, for read-only use while offline. */
-export const SNAPSHOT_STORAGE_KEY = "recipe-picker-household-v1";
+const SNAPSHOT_STORAGE_KEY = "recipe-picker-household-v1";
 
 type BrowserStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-function jsonStorage<T>(storage: BrowserStorage, key: string) {
+function jsonStorage(storage: BrowserStorage, key: string) {
   return {
     read(): unknown {
       try {
@@ -18,7 +18,7 @@ function jsonStorage<T>(storage: BrowserStorage, key: string) {
       }
     },
     /** `null` clears the entry. Returns false when the device could not keep the value. */
-    write(value: T | null) {
+    write(value: unknown) {
       try {
         if (value === null) storage.removeItem(key);
         else storage.setItem(key, JSON.stringify(value));

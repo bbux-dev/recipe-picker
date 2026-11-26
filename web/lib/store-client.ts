@@ -13,7 +13,7 @@ import { validateStore } from "@shared/validation.ts";
  * `unsaved`: the last attempt failed or could not be confirmed; edits are kept and can be retried.
  * `conflict`: the household changed elsewhere; saving is paused until the person decides.
  */
-export type SaveState = "saved" | "saving" | "unsaved" | "conflict";
+type SaveState = "saved" | "saving" | "unsaved" | "conflict";
 
 export type StoreClientState = {
   /** `cleared`: this device's copy was deliberately removed; nothing loads until `load` is called again. */
@@ -79,7 +79,7 @@ const WRITE_HEADERS = { [REQUEST_HEADER]: REQUEST_HEADER_VALUE };
 async function errorBody(response: Response): Promise<Partial<ApiErrorBody>> {
   try {
     const body: unknown = await response.json();
-    return body !== null && typeof body === "object" ? (body as Partial<ApiErrorBody>) : {};
+    return body !== null && typeof body === "object" ? body : {};
   } catch {
     return {};
   }
@@ -332,7 +332,7 @@ export function createStoreClient({
 
   return {
     getState: () => state,
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -347,10 +347,11 @@ export function createStoreClient({
         await load();
         return !state.offline;
       }
-      if (state.phase !== "ready" || state.save !== "saved" || running) return false;
+      // Checked again after the request: an edit may have started while it was in flight.
+      const settled = () => state.save === "saved" && !running && latestEdit === savedEdit;
+      if (state.phase !== "ready" || !settled()) return false;
       const remote = await fetchRemote();
-      const untouched = state.save === "saved" && !running && latestEdit === savedEdit;
-      if (remote.kind !== "ok" || !untouched || remote.store.rev === state.store?.rev) return false;
+      if (remote.kind !== "ok" || !settled() || remote.store.rev === state.store?.rev) return false;
       set({ store: remote.store });
       markSynced(remote.store);
       return true;

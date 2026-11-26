@@ -699,7 +699,7 @@ describe("this device's data", () => {
     expect(clicked).toHaveBeenCalledTimes(1);
     const text = await new Promise<string>((resolve) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
+      reader.onload = () => resolve(reader.result as string);
       reader.readAsText(files[0]);
     });
     expect(JSON.parse(text)).toEqual(stored());

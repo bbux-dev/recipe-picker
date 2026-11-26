@@ -52,10 +52,8 @@ export function sameDinner(a: Dinner | undefined, b: Dinner | undefined) {
 }
 
 function withDinner(days: WeekDays, day: Weekday, dinner: Dinner | undefined): WeekDays {
-  const next = { ...days };
-  if (dinner) next[day] = dinner;
-  else delete next[day];
-  return next;
+  const rest: WeekDays = Object.fromEntries(Object.entries(days).filter(([key]) => key !== day));
+  return dinner ? { ...rest, [day]: dinner } : rest;
 }
 
 /** Save a whole week's plan, replacing whatever was saved for that week. */
@@ -121,7 +119,7 @@ function fill(store: Store, weekOf: string, days: WeekDays, open: readonly Weekd
 
   let next = days;
   open.forEach((day, index) => {
-    const recipe = picks[index];
+    const recipe = picks.at(index);
     next = withDinner(next, day, recipe ? { kind: "recipe", recipeId: recipe.id } : undefined);
   });
   return { days: next, repeatIds: picked.recentRepeatIds };

@@ -50,7 +50,7 @@ export function describeLastCooked(lastOn: string | undefined, today: string) {
   return `Last cooked ${formatCalendarDate(lastOn, today, "short")}`;
 }
 
-export type PastDinner = { day: Weekday; date: string; dinner: Dinner };
+type PastDinner = { day: Weekday; date: string; dinner: Dinner };
 export type PastWeek = { weekOf: string; dinners: PastDinner[] };
 
 /** Dinners up to and including today, newest week first and newest day first within a week. */

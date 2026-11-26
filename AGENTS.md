@@ -99,8 +99,15 @@ Requirements and verification evidence are the durable artifacts; planning and s
 
 ## Architecture and Code Style
 
-- `web/src/main.tsx` composes the React app; `web/components/` owns screens and reusable UI; `web/hooks/` owns reusable
-  interaction lifecycles and progressive model-context tools.
+- `web/src/main.tsx` composes the React app; `web/components/` owns screens and dialogs; `web/hooks/` owns state
+  and interaction lifecycles, and the progressive model-context tools.
+- `web/components/shared/` holds the app's building blocks: `DialogShell` (every dialog's frame), `AppButton`
+  (tones and sizes), `ToggleChip`/`ChoiceChips`, `FormField`/`SearchField`/`AddForm`, and the small notes and
+  thumbnails. Use these rather than repeating class strings; `web/components/ui/` is vendored shadcn source.
+- Screens are compositions: `meal-planner.tsx` wires `WeekHeader`, `DayCard`, `PlanNotes`, `AppMenu`, and
+  `RecipeDialogs` together and holds almost no state. State that changes in several ways lives in a reducer hook:
+  `use-week-plan.ts` (the week on screen and its draft) and `use-recipe-form.ts` (the recipe form).
+  `use-household-edit.ts` is the one way a screen saves a household change and reports a refusal.
 - `web/lib/week-plan.ts` owns the pure week rules: which week is being planned, drafting and shuffling a week,
   saved-week edits, usual dinners, and places. `shared/upgrade.ts` reads documents from the earlier schema (cooked
   records) as the current one; the handler and operator tools apply it before validation.
@@ -218,6 +225,7 @@ pnpm --dir admin install --frozen-lockfile
 pnpm --dir web dev                         # Web app: http://localhost:5173 (needs `pnpm api` running)
 pnpm admin                                 # Local editor: http://127.0.0.1:5174
 pnpm --dir web lint
+pnpm --dir web lint:strict                 # Type-aware rules; slower, run before committing larger changes
 pnpm --dir web test
 pnpm --dir web build                        # Typecheck + static Vite build in web/dist/
 pnpm check:admin                            # Admin typecheck + tests

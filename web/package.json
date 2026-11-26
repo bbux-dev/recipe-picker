@@ -11,7 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "lint:strict": "eslint -c eslint.strict.config.mjs ."
   },
   "dependencies": {
     "class-variance-authority": "0.7.1",

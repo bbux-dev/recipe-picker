@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Check, CloudOff, LoaderCircle, TriangleAlert } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { AppButton } from "@/components/shared/app-button";
 import { downloadJson } from "@/lib/device-data";
 import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
 
 const SAVED_NOTICE_MS = 4000;
 
-const actionClass = "h-10 rounded-xl px-3 text-sm font-bold";
+/** Buttons on the dark status bar. */
+const quietClass = "font-bold text-white hover:bg-white/10 hover:text-white";
 
 /** Whether household changes are saved, shown where it stays visible on a phone. */
 export function SaveStatus() {
@@ -43,15 +44,15 @@ export function SaveStatus() {
       <>
         <CloudOff aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-[#ffd88d]" />
         <p className="min-w-0 flex-1 text-pretty">Offline — showing meals as of {since}. Changes are paused.</p>
-        <Button
-          type="button"
-          variant="ghost"
+        <AppButton
+          tone="ghost"
+          size="sm"
           disabled={working}
           onClick={() => void run(() => client.refresh())}
-          className={`${actionClass} text-[#ffd88d] hover:bg-white/10 hover:text-[#ffd88d]`}
+          className="font-bold text-[#ffd88d] hover:bg-white/10 hover:text-[#ffd88d]"
         >
           Try again
-        </Button>
+        </AppButton>
       </>
     );
   } else if (save === "unsaved" || save === "conflict") {
@@ -67,32 +68,32 @@ export function SaveStatus() {
           )}
           <div className="mt-2 flex flex-wrap gap-2">
             {save === "unsaved" && (
-              <Button
-                type="button"
+              <AppButton
+                size="sm"
                 disabled={working}
                 onClick={() => void run(() => client.retry())}
-                className={`${actionClass} bg-[#ffd88d] text-[#321827] hover:bg-[#f5c56d]`}
+                className="bg-[#ffd88d] text-[#321827] hover:bg-[#f5c56d]"
               >
                 Retry
-              </Button>
+              </AppButton>
             )}
-            <Button
-              type="button"
-              variant="ghost"
+            <AppButton
+              tone="ghost"
+              size="sm"
               onClick={() => downloadJson(`recipe-picker-unsaved-${store?.rev ?? 0}.json`, store)}
-              className={`${actionClass} text-white hover:bg-white/10 hover:text-white`}
+              className={quietClass}
             >
               Export my copy
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
+            </AppButton>
+            <AppButton
+              tone="ghost"
+              size="sm"
               disabled={working}
               onClick={() => void run(() => client.discardLocalChanges())}
-              className={`${actionClass} text-white hover:bg-white/10 hover:text-white`}
+              className={quietClass}
             >
               Discard my changes
-            </Button>
+            </AppButton>
           </div>
         </div>
       </>

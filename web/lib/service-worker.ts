@@ -13,8 +13,13 @@ export type ServiceWorkerOptions = {
   timeoutMs?: number;
 };
 
+/** The browser's cache storage, which does not exist outside secure contexts whatever the types say. */
+function browserCaches(): CacheStorage | undefined {
+  return (globalThis as { caches?: CacheStorage }).caches;
+}
+
 /** Delete any household responses a service worker cache holds. The app keeps its own offline copy. */
-export async function purgeCachedHouseholdData(cacheStorage: CacheStorage | undefined = globalThis.caches) {
+export async function purgeCachedHouseholdData(cacheStorage: CacheStorage | undefined = browserCaches()) {
   if (!cacheStorage) return;
   try {
     for (const name of await cacheStorage.keys()) {
@@ -36,7 +41,7 @@ export async function purgeCachedHouseholdData(cacheStorage: CacheStorage | unde
  * offline until it had been loaded online a second time.
  */
 export async function warmAppShell(
-  cacheStorage: CacheStorage | undefined = globalThis.caches,
+  cacheStorage: CacheStorage | undefined = browserCaches(),
   urls: readonly string[] = shellUrls(),
   fetcher: (url: string) => Promise<unknown> = (url) => fetch(url),
 ) {
@@ -72,7 +77,7 @@ function shellUrls() {
  */
 export async function prepareServiceWorker({
   container = "serviceWorker" in navigator ? navigator.serviceWorker : undefined,
-  cacheStorage = globalThis.caches,
+  cacheStorage = browserCaches(),
   timeoutMs = SETTLE_TIMEOUT_MS,
 }: ServiceWorkerOptions = {}): Promise<void> {
   if (!container) return;

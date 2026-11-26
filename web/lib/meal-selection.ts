@@ -1,7 +1,7 @@
 import { daysBetween } from "@shared/dates.ts";
 import type { Recipe } from "@shared/types.ts";
 
-export const PLAN_SIZE = 4;
+const PLAN_SIZE = 4;
 
 /** The whole-plan balance rules. Each names the thing a plan may hold only one of. */
 export type PlanLimit = "hard" | "disliked" | "cuisine";
@@ -29,7 +29,7 @@ export type PlanSelection = {
   shortage: "catalog" | "limits" | null;
 };
 
-export function shuffle<T>(items: readonly T[], random: () => number = Math.random) {
+function shuffle<T>(items: readonly T[], random: () => number = Math.random) {
   const result = [...items];
 
   for (let index = result.length - 1; index > 0; index -= 1) {
@@ -185,7 +185,7 @@ export function selectPlan(
   const meals: Recipe[] = [];
   let nextPick = 0;
   for (let slot = 0; slot < Math.max(count, current.length); slot += 1) {
-    const shownHere = current[slot];
+    const shownHere = current.at(slot);
     if (shownHere && lockedIds.has(shownHere.id)) meals.push(shownHere);
     else if (slot < count && nextPick < picks.length) meals.push(picks[nextPick++]);
   }

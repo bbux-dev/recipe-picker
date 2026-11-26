@@ -17,7 +17,7 @@ export type RecipeForm = {
   image?: string;
 };
 
-export type RecipeFormField = "name" | "cuisine" | "sourceUrl" | "ingredients" | "instructions" | "notes";
+type RecipeFormField = "name" | "cuisine" | "sourceUrl" | "ingredients" | "instructions" | "notes";
 export type RecipeFormErrors = Partial<Record<RecipeFormField, string>>;
 
 export const EMPTY_RECIPE_FORM: RecipeForm = {
@@ -217,3 +217,10 @@ export function filterRecipes(recipes: readonly Recipe[], query: string, difficu
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** How much effort a recipe is, in the words shown beside it. */
+export const difficultyLabels = {
+  easy: "Easy night",
+  medium: "A little cooking",
+  hard: "Weekend energy",
+} as const satisfies Record<Difficulty, string>;

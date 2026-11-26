@@ -12,7 +12,7 @@ function portableBody(body: BodyInit | null | undefined) {
   return new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error);
+    reader.onerror = () => reject(reader.error ?? new Error("The upload could not be read."));
     reader.readAsArrayBuffer(body);
   });
 }
@@ -27,8 +27,10 @@ export function connect(storage: MemoryStorage) {
   let maxActive = 0;
 
   const fetcher: typeof fetch = async (input, init) => {
+    // The store client only ever asks for paths.
+    if (typeof input !== "string") throw new TypeError("Expected a path.");
     const method = init?.method ?? "GET";
-    requests.push(`${method} ${String(input)}`);
+    requests.push(`${method} ${input}`);
     active += 1;
     maxActive = Math.max(maxActive, active);
     try {
@@ -38,7 +40,7 @@ export function connect(storage: MemoryStorage) {
       if (fault === "server-error") return new Response("Bad gateway", { status: 502 });
       const authorization = fault === "signed-out" ? "Basic nope" : `Basic ${btoa("household:secret")}`;
       const response = await handle(
-        new Request(`${ORIGIN}${String(input)}`, {
+        new Request(`${ORIGIN}${input}`, {
           ...init,
           body: await portableBody(init?.body),
           headers: { ...(init?.headers as Record<string, string>), Authorization: authorization, Origin: ORIGIN },

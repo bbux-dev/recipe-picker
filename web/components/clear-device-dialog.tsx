@@ -1,12 +1,12 @@
 import { AlertDialog } from "radix-ui";
-import { Button } from "@/components/ui/button";
+import { AppButton } from "@/components/shared/app-button";
 
 type ClearDeviceDialogProps = {
   open: boolean;
   /** True when this device holds changes the household has not saved; clearing discards them. */
   hasUnsavedChanges: boolean;
   onConfirm: () => void;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
 };
 
@@ -15,11 +15,11 @@ export function ClearDeviceDialog({
   open,
   hasUnsavedChanges,
   onConfirm,
-  onOpenChange,
+  onClose,
   onCloseAutoFocus,
 }: ClearDeviceDialogProps) {
   return (
-    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
+    <AlertDialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-50 bg-[#24121c]/55 backdrop-blur-sm" />
         <AlertDialog.Content
@@ -45,22 +45,12 @@ export function ClearDeviceDialog({
           </AlertDialog.Description>
           <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <AlertDialog.Cancel asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-12 rounded-2xl px-5 text-base font-semibold text-[#573344] hover:bg-[#f1e3dc]"
-              >
-                Cancel
-              </Button>
+              <AppButton tone="ghost">Cancel</AppButton>
             </AlertDialog.Cancel>
             <AlertDialog.Action asChild>
-              <Button
-                type="button"
-                onClick={onConfirm}
-                className="h-12 rounded-2xl bg-[#8a2333] px-6 text-base font-bold text-white hover:bg-[#6f1c29]"
-              >
+              <AppButton onClick={onConfirm} className="bg-[#8a2333] px-6 hover:bg-[#6f1c29]">
                 Clear this device
-              </Button>
+              </AppButton>
             </AlertDialog.Action>
           </div>
         </AlertDialog.Content>

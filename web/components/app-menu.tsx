@@ -1,59 +1,46 @@
-import { useCallback, useState, type RefObject } from "react";
+import { useCallback, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { BookOpen, Download, Eraser, History, Menu, Plus, Store as StoreIcon } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import type { Recipe } from "@shared/types.ts";
+import type { Recipe, Store } from "@shared/types.ts";
 import { CatalogDialog } from "@/components/catalog-dialog";
 import { ClearDeviceDialog } from "@/components/clear-device-dialog";
 import { HistoryDialog } from "@/components/history-dialog";
 import { PlacesDialog } from "@/components/places-dialog";
-import { Button } from "@/components/ui/button";
+import { AppButton } from "@/components/shared/app-button";
+import { clearDeviceData, downloadJson } from "@/lib/device-data";
+import { activeRecipes, pastWeeks } from "@/lib/history";
+import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
+import { archivedRecipes, restoreRecipe } from "@/lib/recipes";
 
 type AppMenuProps = {
-  recipes: Recipe[];
-  archived: Recipe[];
+  store: Store;
+  today: string;
+  /** Latest date each recipe was on the plan, up to today. */
+  lastCooked: ReadonlyMap<string, string>;
   /** The menu button, where focus returns when a dialog opened from the menu closes. */
   menuButton: RefObject<HTMLButtonElement | null>;
-  lastCooked: ReadonlyMap<string, string>;
-  historyCount: number;
-  placeCount: number;
-  today: string;
-  canSave: boolean;
   /** Shows a week on the planning screen. */
   onOpenWeek: (weekOf: string) => void;
   onView: (recipe: Recipe) => void;
   onEdit: (recipe: Recipe) => void;
   onAdd: () => void;
-  onRestore: (recipe: Recipe) => Promise<string | null>;
-  hasUnsavedChanges: boolean;
-  onExport: () => void;
-  onClearDevice: () => void;
 };
+
+type MenuDialog = "catalog" | "history" | "places" | "clear";
 
 const labelClass = "px-3 pb-2 pt-1 text-xs font-bold uppercase tracking-[0.14em] text-[#9b4e5b]";
 
-const itemClass =
-  "flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none transition data-[highlighted]:bg-[#f1e3dc]";
-const countClass = "rounded-full bg-[#ead7d2] px-2 py-0.5 text-xs text-[#765d68]";
-
-export function AppMenu({
-  recipes,
-  archived,
-  menuButton,
-  lastCooked,
-  historyCount,
-  placeCount,
-  today,
-  canSave,
-  onOpenWeek,
-  onView,
-  onEdit,
-  onAdd,
-  onRestore,
-  hasUnsavedChanges,
-  onExport,
-  onClearDevice,
-}: AppMenuProps) {
-  const [openDialog, setOpenDialog] = useState<"catalog" | "history" | "places" | "clear" | null>(null);
+/** The menu in the corner, and the dialogs it opens: all meals, history, places, and device data. */
+export function AppMenu({ store, today, lastCooked, menuButton, onOpenWeek, onView, onEdit, onAdd }: AppMenuProps) {
+  const client = useHouseholdClient();
+  const { offline, save } = useHouseholdState();
+  const [openDialog, setOpenDialog] = useState<MenuDialog | null>(null);
+  const recipes = useMemo(() => activeRecipes(store), [store]);
+  const archived = useMemo(() => archivedRecipes(store), [store]);
+  const historyCount = useMemo(
+    () => pastWeeks(store.weeks, today).reduce((total, week) => total + week.dinners.length, 0),
+    [store.weeks, today],
+  );
 
   // The dialogs open from menu items that no longer exist once the menu closes, so send focus
   // back to the menu button when a dialog is dismissed.
@@ -64,24 +51,34 @@ export function AppMenu({
     },
     [menuButton],
   );
-  const closeDialog = useCallback((open: boolean) => {
-    if (!open) setOpenDialog(null);
-  }, []);
+  const closeDialog = useCallback(() => setOpenDialog(null), []);
+
+  // The whole household document as this device has it, for safekeeping or moving elsewhere.
+  // Uploaded photos are separate files and are not inside it.
+  const handleExport = () =>
+    downloadJson(`recipe-picker-household-rev-${store.rev}${save === "saved" ? "" : "-unsaved"}.json`, store);
+
+  const handleRestore = useCallback(
+    async (recipe: Recipe) => {
+      const result = await client.update((current) => restoreRecipe(current, recipe.id));
+      return result.ok || result.reason === "unsaved" ? null : (result.errors[0] ?? "That recipe could not be restored.");
+    },
+    [client],
+  );
 
   return (
     <>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
-          <Button
+          <AppButton
             ref={menuButton}
-            type="button"
-            variant="outline"
+            tone="outline"
             size="icon"
             aria-label="Open menu"
-            className="size-11 rounded-2xl border-[#d7bbb4] bg-white/55 text-[#573344] shadow-sm backdrop-blur hover:bg-white/80"
+            className="rounded-2xl bg-white/55 text-[#573344] shadow-sm backdrop-blur hover:bg-white/80 hover:text-[#573344]"
           >
             <Menu aria-hidden="true" className="size-5" />
-          </Button>
+          </AppButton>
         </DropdownMenu.Trigger>
 
         <DropdownMenu.Portal>
@@ -91,71 +88,65 @@ export function AppMenu({
             className="z-40 min-w-56 rounded-2xl border border-[#dbc2bc] bg-[#fffaf6] p-2 text-[#321827] shadow-[0_20px_55px_-22px_rgba(50,24,39,0.55)]"
           >
             <DropdownMenu.Label className={labelClass}>Dinners</DropdownMenu.Label>
-            <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("catalog")}>
-              <BookOpen aria-hidden="true" className="size-4" />
-              <span className="flex-1">View All</span>
-              <span className={countClass}>{recipes.length}</span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item className={itemClass} onSelect={onAdd}>
-              <Plus aria-hidden="true" className="size-4" />
-              <span className="flex-1">Add recipe</span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("history")}>
-              <History aria-hidden="true" className="size-4" />
-              <span className="flex-1">Dinner history</span>
-              <span className={countClass}>{historyCount}</span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("places")}>
-              <StoreIcon aria-hidden="true" className="size-4" />
-              <span className="flex-1">Places we eat out</span>
-              <span className={countClass}>{placeCount}</span>
-            </DropdownMenu.Item>
+            <MenuItem icon={<BookOpen />} label="View All" count={recipes.length} onSelect={() => setOpenDialog("catalog")} />
+            <MenuItem icon={<Plus />} label="Add recipe" onSelect={onAdd} />
+            <MenuItem icon={<History />} label="Dinner history" count={historyCount} onSelect={() => setOpenDialog("history")} />
+            <MenuItem icon={<StoreIcon />} label="Places we eat out" count={store.places.length} onSelect={() => setOpenDialog("places")} />
             <DropdownMenu.Separator className="mx-2 my-2 h-px bg-[#ead7d2]" />
             <DropdownMenu.Label className={labelClass}>Data</DropdownMenu.Label>
-            <DropdownMenu.Item className={itemClass} onSelect={onExport}>
-              <Download aria-hidden="true" className="size-4" />
-              <span className="flex-1">Export household data</span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("clear")}>
-              <Eraser aria-hidden="true" className="size-4" />
-              <span className="flex-1">Clear this device&apos;s data…</span>
-            </DropdownMenu.Item>
+            <MenuItem icon={<Download />} label="Export household data" onSelect={handleExport} />
+            <MenuItem icon={<Eraser />} label="Clear this device's data…" onSelect={() => setOpenDialog("clear")} />
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
 
       <CatalogDialog
         open={openDialog === "catalog"}
-        onOpenChange={closeDialog}
+        onClose={closeDialog}
         onCloseAutoFocus={returnFocus}
         recipes={recipes}
         archived={archived}
         lastCooked={lastCooked}
         today={today}
-        canSave={canSave}
+        canSave={!offline && save !== "conflict"}
         onView={onView}
         onEdit={onEdit}
         onAdd={onAdd}
-        onRestore={onRestore}
+        onRestore={handleRestore}
       />
       <HistoryDialog
         open={openDialog === "history"}
-        onOpenChange={closeDialog}
+        onClose={closeDialog}
         onCloseAutoFocus={returnFocus}
         today={today}
         onOpenWeek={(weekOf) => {
-          setOpenDialog(null);
+          closeDialog();
           onOpenWeek(weekOf);
         }}
       />
-      <PlacesDialog open={openDialog === "places"} onOpenChange={closeDialog} onCloseAutoFocus={returnFocus} />
+      <PlacesDialog open={openDialog === "places"} onClose={closeDialog} onCloseAutoFocus={returnFocus} />
       <ClearDeviceDialog
         open={openDialog === "clear"}
-        hasUnsavedChanges={hasUnsavedChanges}
-        onConfirm={onClearDevice}
-        onOpenChange={closeDialog}
+        hasUnsavedChanges={save !== "saved"}
+        onConfirm={() => clearDeviceData(client)}
+        onClose={closeDialog}
         onCloseAutoFocus={returnFocus}
       />
     </>
+  );
+}
+
+type MenuItemProps = { icon: ReactNode; label: string; count?: number; onSelect: () => void };
+
+function MenuItem({ icon, label, count, onSelect }: MenuItemProps) {
+  return (
+    <DropdownMenu.Item
+      onSelect={onSelect}
+      className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none transition data-[highlighted]:bg-[#f1e3dc] [&_svg]:size-4"
+    >
+      <span aria-hidden="true">{icon}</span>
+      <span className="flex-1">{label}</span>
+      {count !== undefined && <span className="rounded-full bg-[#ead7d2] px-2 py-0.5 text-xs text-[#765d68]">{count}</span>}
+    </DropdownMenu.Item>
   );
 }

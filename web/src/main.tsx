@@ -19,7 +19,10 @@ const client = createStoreClient({
   snapshot: createSnapshotStorage(deviceStorage),
 });
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root");
+if (!root) throw new Error("The page is missing its #root element.");
+
+createRoot(root).render(
   <StrictMode>
     <HouseholdContext value={client}>
       <App />

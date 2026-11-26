@@ -7,7 +7,8 @@ type ModelTool = {
   description: string;
   inputSchema: Record<string, unknown>;
   annotations: { readOnlyHint: boolean; untrustedContentHint: boolean };
-  execute: (input: unknown) => unknown | Promise<unknown>;
+  /** May return a value or a promise of one. */
+  execute: (input: unknown) => unknown;
 };
 
 type ModelContext = {

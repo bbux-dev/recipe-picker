@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { UtensilsCrossed } from "lucide-react";
 import { MealPlanner } from "@/components/meal-planner";
 import { SaveStatus } from "@/components/save-status";
-import { Button } from "@/components/ui/button";
+import { AppButton } from "@/components/shared/app-button";
 import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
 
 export function App() {
@@ -61,26 +61,18 @@ export function App() {
               This device&apos;s data was cleared. Your household&apos;s recipes and history are unchanged. This
               browser is still signed in, so close it if the device is shared.
             </p>
-            <Button
-              type="button"
-              onClick={() => void client.load()}
-              className="mt-5 h-12 rounded-2xl bg-[#8d4050] px-6 text-base font-bold text-white hover:bg-[#753344]"
-            >
+            <AppButton onClick={() => void client.load()} className="mt-5 px-6">
               Open Recipe Picker again
-            </Button>
+            </AppButton>
           </>
         ) : (
           <>
             <p role="alert" className="mt-3 text-pretty text-[#6c5260]">
               {state.message}
             </p>
-            <Button
-              type="button"
-              onClick={() => void client.load()}
-              className="mt-5 h-12 rounded-2xl bg-[#8d4050] px-6 text-base font-bold text-white hover:bg-[#753344]"
-            >
+            <AppButton onClick={() => void client.load()} className="mt-5 px-6">
               Try again
-            </Button>
+            </AppButton>
           </>
         )}
       </div>
