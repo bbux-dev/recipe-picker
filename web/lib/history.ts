@@ -1,4 +1,4 @@
-import { addDays, dateOfWeekday, daysBetween } from "@shared/dates.ts";
+import { addDays, dateOfWeekday, daysBetween, weekStart } from "@shared/dates.ts";
 import { weekdays, type Dinner, type Recipe, type Store, type Week, type Weekday } from "@shared/types.ts";
 
 /** Recipes offered for suggestions and the everyday catalog. Archived ones stay in history only. */
@@ -68,4 +68,42 @@ export function pastWeeks(weeks: readonly Week[], today: string): PastWeek[] {
         .reverse(),
     }))
     .filter((week) => week.dinners.length > 0);
+}
+
+export type GridDay = { day: Weekday; date: string; dinner: Dinner | undefined; upcoming: boolean };
+export type GridWeek = { weekOf: string; days: GridDay[] };
+
+/**
+ * The last `count` weeks as rows of seven days, newest first and ending with the week containing
+ * `today`. Weeks nobody planned are included as empty rows so the calendar has no gaps. `"all"`
+ * goes back to the earliest saved week.
+ */
+export function historyGrid(weeks: readonly Week[], today: string, count: number | "all"): GridWeek[] {
+  const thisWeek = weekStart(today);
+  const earliest = weeks.reduce((first, week) => (week.weekOf < first ? week.weekOf : first), thisWeek);
+  const rows = count === "all" ? daysBetween(earliest, thisWeek) / 7 + 1 : count;
+  const saved = new Map(weeks.map((week) => [week.weekOf, week]));
+
+  return Array.from({ length: rows }, (_, index) => {
+    const weekOf = addDays(thisWeek, -7 * index);
+    return {
+      weekOf,
+      days: weekdays.map((day) => {
+        const date = dateOfWeekday(weekOf, day);
+        return { day, date, dinner: saved.get(weekOf)?.days[day], upcoming: date > today };
+      }),
+    };
+  });
+}
+
+/** How often each recipe appears in the grid up to today, most often first, then by name. */
+export function mostCooked(grid: readonly GridWeek[], names: ReadonlyMap<string, string>, limit = 3) {
+  const counts = new Map<string, number>();
+  for (const { dinner, upcoming } of grid.flatMap((week) => week.days)) {
+    if (dinner?.kind === "recipe" && !upcoming) counts.set(dinner.recipeId, (counts.get(dinner.recipeId) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([id, times]) => ({ id, name: names.get(id) ?? "A recipe that was removed", times }))
+    .sort((a, b) => b.times - a.times || a.name.localeCompare(b.name))
+    .slice(0, limit);
 }

@@ -425,38 +425,112 @@ describe("dinner history", () => {
     week("2026-11-16", { wed: "ramen" }, { fri: "Thai Palace", sat: true }),
   ];
 
-  it("lists what was planned up to today by week, newest first, and leaves out what is still ahead", async () => {
+  /** The grid as text: one row per week, the week label first, then Monday to Sunday. */
+  const gridRows = () =>
+    within(screen.getByRole("dialog", { name: "Dinner history" }))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent));
+  const weekLabels = () =>
+    within(screen.getByRole("dialog", { name: "Dinner history" }))
+      .getAllByRole("rowheader")
+      .map((header) => header.textContent);
+
+  it("shows the last weeks as a grid, one row per week and a column per day, newest first", async () => {
     const { user } = open(createMemoryStorage(household({ weeks })));
     await ready();
     await openMenuItem(user, /Dinner history/);
 
     const history = screen.getByRole("dialog", { name: "Dinner history" });
-    expect(within(history).getByText("5 dinners from your saved weekly plans.")).toBeTruthy();
-    const [thisWeek, lastWeek] = within(history).getAllByRole("region");
-    expect(within(thisWeek).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["TodayPasta", "Mon Nov 23Tacos"]);
-    expect(within(lastWeek).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "Sat Nov 21Ate out",
-      "Fri Nov 20Ate out · Thai Palace",
-      "Wed Nov 18Ramen",
+    expect(within(history).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+      "Week of", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun",
     ]);
+    // Eight weeks by default, ending with this one; weeks nobody planned are empty rows.
+    expect(weekLabels()).toEqual(["Nov 23", "Nov 16", "Nov 9", "Nov 2", "Oct 26", "Oct 19", "Oct 12", "Oct 5"]);
+    expect(gridRows().slice(0, 3)).toEqual([
+      // Today is Tuesday: Thursday and Friday are still ahead, so they are marked as planned.
+      ["Tacos", "Pasta", "–", "Curryplanned", "Andy's Sushiplanned", "–", "–"],
+      ["–", "–", "Ramen", "–", "Thai Palace", "Ate out", "–"],
+      ["–", "–", "–", "–", "–", "–", "–"],
+    ]);
+    expect(within(history).getByText("3 cooked at home and 2 eaten out in these 8 weeks.")).toBeTruthy();
+    expect(within(history).getByText(/Pasta ×1 · Ramen ×1 · Tacos ×1/)).toBeTruthy();
+  });
+
+  it("offers the other half of the week in place of sideways scrolling on a phone", async () => {
+    const { user } = open(createMemoryStorage(household({ weeks })));
+    await ready();
+    await openMenuItem(user, /Dinner history/);
+    const history = screen.getByRole("dialog", { name: "Dinner history" });
+    expect(within(history).queryByRole("button", { name: "Show Monday to Thursday" })).toBeNull();
+
+    await user.click(within(history).getByRole("button", { name: "Show Friday to Sunday" }));
+    expect(within(history).queryByRole("button", { name: "Show Friday to Sunday" })).toBeNull();
+
+    await user.click(within(history).getByRole("button", { name: "Show Monday to Thursday" }));
+    expect(within(history).getByRole("button", { name: "Show Friday to Sunday" })).toBeTruthy();
+    // Wider screens show all seven days whichever half a phone would be on.
+    expect(gridRows()[0]).toHaveLength(7);
+  });
+
+  it("goes back as many weeks as asked", async () => {
+    const old = week("2026-09-28", { mon: "quiche" });
+    const { user } = open(createMemoryStorage(household({ weeks: [...weeks, old] })));
+    await ready();
+    await openMenuItem(user, /Dinner history/);
+    const history = screen.getByRole("dialog", { name: "Dinner history" });
+
+    await user.click(within(history).getByRole("button", { name: "4 weeks" }));
+    expect(weekLabels()).toEqual(["Nov 23", "Nov 16", "Nov 9", "Nov 2"]);
+
+    await user.click(within(history).getByRole("button", { name: "12 weeks" }));
+    expect(weekLabels()).toHaveLength(12);
+
+    // "All" reaches back to the earliest saved week and no further.
+    await user.click(within(history).getByRole("button", { name: "All" }));
+    expect(weekLabels()).toHaveLength(9);
+    expect(weekLabels().at(-1)).toBe("Sep 28");
+    expect(gridRows().at(-1)![0]).toBe("Quiche");
+  });
+
+  it("filters to dinners cooked at home or to eating out", async () => {
+    const { user } = open(createMemoryStorage(household({ weeks })));
+    await ready();
+    await openMenuItem(user, /Dinner history/);
+    const history = screen.getByRole("dialog", { name: "Dinner history" });
+
+    await user.click(within(history).getByRole("button", { name: "Cooked at home" }));
+    expect(gridRows().slice(0, 2)).toEqual([
+      ["Tacos", "Pasta", "–", "Curryplanned", "–", "–", "–"],
+      ["–", "–", "Ramen", "–", "–", "–", "–"],
+    ]);
+
+    await user.click(within(history).getByRole("button", { name: "Eating out" }));
+    expect(gridRows().slice(0, 2)).toEqual([
+      ["–", "–", "–", "–", "Andy's Sushiplanned", "–", "–"],
+      ["–", "–", "–", "–", "Thai Palace", "Ate out", "–"],
+    ]);
+
+    await user.click(within(history).getByRole("button", { name: "Everything" }));
+    expect(gridRows()[1]).toEqual(["–", "–", "Ramen", "–", "Thai Palace", "Ate out", "–"]);
   });
 
   it("counts a plan as history without any further step, and not before it is saved", async () => {
     const storage = createMemoryStorage(household());
     const { user } = open(storage);
     await ready();
-    expect(within(screen.getByRole("button", { name: "Open menu" })).queryByText("2")).toBeNull();
 
     await openMenuItem(user, /Dinner history/);
     expect(screen.getByText(/Nothing yet. Save a week's plan/)).toBeTruthy();
+    expect(gridRows()[0]).toEqual(["–", "–", "–", "–", "–", "–", "–"]);
     await user.click(screen.getByRole("button", { name: "Close dinner history" }));
 
     await user.click(button("Save this week's plan"));
     await waitFor(() => expect(savedWeeks(storage)).toHaveLength(1));
     await openMenuItem(user, /Dinner history/);
 
-    const items = within(screen.getByRole("dialog", { name: "Dinner history" })).getAllByRole("listitem");
-    expect(items.map((item) => item.textContent)).toEqual(["TodayPasta", "Mon Nov 23Tacos"]);
+    expect(gridRows()[0]).toEqual(["Tacos", "Pasta", "Ramenplanned", "Curryplanned", "–", "–", "–"]);
+    expect(screen.getByText("2 cooked at home and 0 eaten out in these 8 weeks.")).toBeTruthy();
   });
 
   it("opens a past week on the planning screen, where a day can be corrected", async () => {
@@ -465,7 +539,7 @@ describe("dinner history", () => {
     await ready();
     await openMenuItem(user, /Dinner history/);
 
-    await user.click(screen.getByRole("button", { name: "Open the week of nov 16" }));
+    await user.click(screen.getByRole("button", { name: "Open the week of Nov 16" }));
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(weekShown()).toEqual([null, null, "Ramen", null, "Thai Palace", "Eat out", null]);
