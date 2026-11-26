@@ -27,8 +27,11 @@ export default $config({
         aws: { version: "7.20.0", region: "us-east-1" },
         cloudflare: { version: "6.13.0", apiToken: process.env.CLOUDFLARE_API_TOKEN },
       },
-      removal: "retain",
-      protect: true,
+      // Set for retiring this AWS site (2026-11-26): `sst remove --stage prod` is allowed and
+      // deletes everything, including the bucket of built files. The app now deploys from
+      // infra/cloudflare. Do not run `sst deploy` here again.
+      removal: "remove",
+      protect: false,
     };
   },
   async run() {
