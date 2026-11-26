@@ -1,18 +1,10 @@
 import { useEffect, useState } from "react";
 import { Check, CloudOff, LoaderCircle, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { downloadJson } from "@/lib/device-data";
 import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
 
 const SAVED_NOTICE_MS = 4000;
-
-function downloadJson(filename: string, value: unknown) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 const actionClass = "h-10 rounded-xl px-3 text-sm font-bold";
 

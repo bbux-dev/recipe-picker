@@ -16,7 +16,8 @@ import { validateStore } from "@shared/validation.ts";
 export type SaveState = "saved" | "saving" | "unsaved" | "conflict";
 
 export type StoreClientState = {
-  phase: "idle" | "loading" | "ready" | "uninitialized" | "load-error";
+  /** `cleared`: this device's copy was deliberately removed; nothing loads until `load` is called again. */
+  phase: "idle" | "loading" | "ready" | "uninitialized" | "load-error" | "cleared";
   /** The household as this device sees it, including edits not yet confirmed. */
   store: Store | null;
   save: SaveState;
@@ -114,14 +115,18 @@ export function createStoreClient({
   let running: Promise<void> | null = null;
   let requested = false;
   let waiters: { edit: number; resolve: (result: EditResult) => void }[] = [];
+  /** Set by `forgetDevice`: nothing is shown or kept on this device until `load` is called again. */
+  let forgotten = false;
 
   function set(patch: Partial<StoreClientState>) {
+    // A request still in flight when the device was cleared must not bring the data back.
+    if (forgotten) return;
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
   }
 
   function keepDraft() {
-    if (!persistence) return;
+    if (!persistence || forgotten) return;
     const dirty = latestEdit > savedEdit;
     const kept = persistence.write(dirty ? state.store : null);
     if (state.draftKept !== (kept || !dirty)) set({ draftKept: kept || !dirty });
@@ -129,6 +134,7 @@ export function createStoreClient({
 
   /** Record that `store` is exactly what the server holds, and keep it for offline use. */
   function markSynced(store: Store) {
+    if (forgotten) return;
     const syncedAt = now().toISOString();
     snapshot?.write({ store, syncedAt });
     set({ offline: false, syncedAt });
@@ -308,6 +314,7 @@ export function createStoreClient({
   /** Load the household, restoring any edits this device kept from an earlier unsaved session. */
   async function load() {
     if (running) await running;
+    forgotten = false;
     if (!state.store) set({ phase: "loading", message: null });
     const remote = await fetchRemote();
     if (remote.kind === "ok") {
@@ -389,6 +396,31 @@ export function createStoreClient({
         persistence?.write(null);
         await load();
       }
+    },
+
+    /**
+     * Remove everything this client keeps on the device (the offline copy and any unsaved edits)
+     * and stop showing household data. The household itself is untouched, and the browser stays
+     * signed in. Call `load` to start again.
+     */
+    forgetDevice() {
+      set({
+        phase: "cleared",
+        store: null,
+        save: "saved",
+        message: null,
+        remote: null,
+        draftKept: true,
+        offline: false,
+        syncedAt: null,
+      });
+      forgotten = true;
+      latestEdit = savedEdit;
+      unconfirmed = null;
+      requested = false;
+      persistence?.write(null);
+      snapshot?.write(null);
+      settle(Infinity, { ok: false, reason: "not-ready", errors: ["This device's data was cleared."] });
     },
 
     /** Upload a prepared WebP and return its immutable `/media/…` path for a recipe to reference. */

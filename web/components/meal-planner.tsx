@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useHouseholdToday } from "@/hooks/use-household-today";
 import { useMealPlannerTools } from "@/hooks/use-meal-planner-tools";
 import { activeRecipes, addPreparation, describeLastCooked, lastPreparedByRecipe, type PreparationDetails } from "@/lib/history";
+import { clearDeviceData, downloadJson, PLAN_STORAGE_KEY } from "@/lib/device-data";
 import { useHouseholdClient, useHouseholdState } from "@/lib/household-context";
 import { prepareImage } from "@/lib/image";
 import { isWithinCooldown, limitConflicts, PLAN_SIZE, selectPlan, type PlanLimit } from "@/lib/meal-selection";
@@ -25,7 +26,7 @@ import {
 } from "@/lib/recipes";
 import { version } from "@/package.json";
 
-const STORAGE_KEY = "recipe-picker-plan-v1";
+const STORAGE_KEY = PLAN_STORAGE_KEY;
 const STORAGE_TTL_MS = 60 * 60 * 1000;
 
 type StoredPlan = {
@@ -142,14 +143,6 @@ export function MealPlanner({ store }: MealPlannerProps) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
   }, [cachedAt, lockedIds, planIds, suggestion.repeatIds]);
 
-  useEffect(() => {
-    if ("serviceWorker" in navigator) {
-      void navigator.serviceWorker.register("/sw.js").catch(() => {
-        // Local previews may not serve public assets until their first full reload.
-      });
-    }
-  }, []);
-
   const handleRefresh = useCallback(() => {
     const picked = selectPlan(meals, { today, cooldownDays, lastPrepared, current: plan, lockedIds });
     setSuggestion({
@@ -237,6 +230,13 @@ export function MealPlanner({ store }: MealPlannerProps) {
     [client],
   );
 
+  // The whole household document as this device has it, for safekeeping or moving elsewhere.
+  // Uploaded photos are separate files and are not inside it.
+  const handleExport = useCallback(() => {
+    downloadJson(`recipe-picker-household-rev-${store.rev}${save === "saved" ? "" : "-unsaved"}.json`, store);
+  }, [save, store]);
+  const handleClearDevice = useCallback(() => clearDeviceData(client), [client]);
+
   const handleLockChange = useCallback((mealId: string, locked: boolean) => {
     setLockedIds((current) => {
       const next = new Set(current);
@@ -292,6 +292,9 @@ export function MealPlanner({ store }: MealPlannerProps) {
               onEdit={handleEdit}
               onAdd={handleAdd}
               onRestore={handleRestore}
+              hasUnsavedChanges={save !== "saved"}
+              onExport={handleExport}
+              onClearDevice={handleClearDevice}
             />
           </div>
         </header>

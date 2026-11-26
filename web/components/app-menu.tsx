@@ -1,8 +1,9 @@
 import { useCallback, useState, type RefObject } from "react";
-import { BookOpen, History, Menu, Plus } from "lucide-react";
+import { BookOpen, Download, Eraser, History, Menu, Plus } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import type { Recipe } from "@shared/types.ts";
 import { CatalogDialog } from "@/components/catalog-dialog";
+import { ClearDeviceDialog } from "@/components/clear-device-dialog";
 import { HistoryDialog } from "@/components/history-dialog";
 import { Button } from "@/components/ui/button";
 
@@ -20,7 +21,12 @@ type AppMenuProps = {
   onEdit: (recipe: Recipe) => void;
   onAdd: () => void;
   onRestore: (recipe: Recipe) => Promise<string | null>;
+  hasUnsavedChanges: boolean;
+  onExport: () => void;
+  onClearDevice: () => void;
 };
+
+const labelClass = "px-3 pb-2 pt-1 text-xs font-bold uppercase tracking-[0.14em] text-[#9b4e5b]";
 
 const itemClass =
   "flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none transition data-[highlighted]:bg-[#f1e3dc]";
@@ -39,8 +45,11 @@ export function AppMenu({
   onEdit,
   onAdd,
   onRestore,
+  hasUnsavedChanges,
+  onExport,
+  onClearDevice,
 }: AppMenuProps) {
-  const [openDialog, setOpenDialog] = useState<"catalog" | "history" | null>(null);
+  const [openDialog, setOpenDialog] = useState<"catalog" | "history" | "clear" | null>(null);
 
   // The dialogs open from menu items that no longer exist once the menu closes, so send focus
   // back to the menu button when a dialog is dismissed.
@@ -77,9 +86,7 @@ export function AppMenu({
             sideOffset={8}
             className="z-40 min-w-56 rounded-2xl border border-[#dbc2bc] bg-[#fffaf6] p-2 text-[#321827] shadow-[0_20px_55px_-22px_rgba(50,24,39,0.55)]"
           >
-            <DropdownMenu.Label className="px-3 pb-2 pt-1 text-xs font-bold uppercase tracking-[0.14em] text-[#9b4e5b]">
-              Recipes
-            </DropdownMenu.Label>
+            <DropdownMenu.Label className={labelClass}>Recipes</DropdownMenu.Label>
             <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("catalog")}>
               <BookOpen aria-hidden="true" className="size-4" />
               <span className="flex-1">View All</span>
@@ -93,6 +100,16 @@ export function AppMenu({
               <History aria-hidden="true" className="size-4" />
               <span className="flex-1">Cooking history</span>
               <span className={countClass}>{preparationCount}</span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Separator className="mx-2 my-2 h-px bg-[#ead7d2]" />
+            <DropdownMenu.Label className={labelClass}>Data</DropdownMenu.Label>
+            <DropdownMenu.Item className={itemClass} onSelect={onExport}>
+              <Download aria-hidden="true" className="size-4" />
+              <span className="flex-1">Export household data</span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Item className={itemClass} onSelect={() => setOpenDialog("clear")}>
+              <Eraser aria-hidden="true" className="size-4" />
+              <span className="flex-1">Clear this device&apos;s data…</span>
             </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
@@ -118,6 +135,13 @@ export function AppMenu({
         onOpenChange={closeDialog}
         onCloseAutoFocus={returnFocus}
         today={today}
+      />
+      <ClearDeviceDialog
+        open={openDialog === "clear"}
+        hasUnsavedChanges={hasUnsavedChanges}
+        onConfirm={onClearDevice}
+        onOpenChange={closeDialog}
+        onCloseAutoFocus={returnFocus}
       />
     </>
   );

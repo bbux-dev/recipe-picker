@@ -481,3 +481,80 @@ describe("when saving fails", () => {
     expect((screen.getByRole("button", { name: "Cooked this: Tacos" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+describe("this device's data", () => {
+  it("exports the whole household as a JSON file", async () => {
+    const stored = household({ preparations: [cooked("p1", "tacos", "2026-11-23")] });
+    const { user } = open(createMemoryStorage(stored));
+    await screen.findByRole("heading", { name: "Tacos" });
+    const files: Blob[] = [];
+    URL.createObjectURL = vi.fn((file: Blob) => (files.push(file), "blob:export"));
+    URL.revokeObjectURL = vi.fn();
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.download).toBe("recipe-picker-household-rev-4.json");
+    });
+
+    await openMenuItem(user, /Export household data/);
+
+    expect(clicked).toHaveBeenCalledTimes(1);
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(files[0]);
+    });
+    expect(JSON.parse(text)).toEqual(stored);
+  });
+
+  it("clears what is kept here only after confirming, and never changes the household", async () => {
+    const stored = household({ preparations: [cooked("p1", "tacos", "2026-11-23")] });
+    const storage = createMemoryStorage(stored);
+    const { user, connection } = open(storage);
+    await screen.findByRole("heading", { name: "Tacos" });
+    window.localStorage.setItem("unrelated", "kept");
+    const appKeys = () => Object.keys(window.localStorage).filter((key) => key.startsWith("recipe-picker"));
+    expect(appKeys().length).toBeGreaterThanOrEqual(2);
+
+    await openMenuItem(user, /Clear this device/);
+    const prompt = screen.getByRole("alertdialog", { name: "Clear this device's data?" });
+    expect(within(prompt).queryByText(/have not been saved/)).toBeNull();
+    await user.click(within(prompt).getByRole("button", { name: "Cancel" }));
+    expect(appKeys().length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("heading", { name: "Tacos" })).toBeTruthy();
+
+    await openMenuItem(user, /Clear this device/);
+    await user.click(screen.getByRole("button", { name: "Clear this device" }));
+
+    expect(await screen.findByText(/This device's data was cleared/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Tacos" })).toBeNull();
+    expect(appKeys()).toEqual([]);
+    expect(window.localStorage.getItem("unrelated")).toBe("kept");
+    expect(storage.current()).toEqual(stored);
+    expect(connection.puts()).toBe(0);
+
+    // Coming back to the tab must not quietly put the data back.
+    fireEvent.focus(window);
+    await Promise.resolve();
+    expect(appKeys()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Open Recipe Picker again" }));
+    expect(await screen.findAllByRole("heading", { level: 2 })).toHaveLength(4);
+  });
+
+  it("warns before discarding changes that were never saved", async () => {
+    const storage = createMemoryStorage(household());
+    const { user, connection } = open(storage);
+    await screen.findByRole("heading", { name: "Tacos" });
+    connection.failNext("offline", "offline");
+    await user.click(screen.getByRole("button", { name: "Cooked this: Tacos" }));
+    await user.click(screen.getByRole("button", { name: "Save to history" }));
+    await screen.findByRole("button", { name: "Retry" });
+
+    await openMenuItem(user, /Clear this device/);
+    expect(screen.getByText(/have not been saved to the household. Clearing discards them/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Clear this device" }));
+
+    await screen.findByText(/This device's data was cleared/);
+    expect(saved(storage)).toEqual([]);
+    expect(Object.keys(window.localStorage).filter((key) => key.startsWith("recipe-picker"))).toEqual([]);
+  });
+});

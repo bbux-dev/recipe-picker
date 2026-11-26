@@ -43,6 +43,7 @@ export function App() {
   }
 
   const loading = state.phase === "idle" || state.phase === "loading";
+  const cleared = state.phase === "cleared";
   return (
     <main className="grid min-h-screen place-items-center bg-[#f7eee8] px-6 text-[#321827]">
       <div className="max-w-sm text-center">
@@ -54,6 +55,20 @@ export function App() {
           <p role="status" className="mt-3 text-[#6c5260]">
             Loading your meals…
           </p>
+        ) : cleared ? (
+          <>
+            <p role="status" className="mt-3 text-pretty text-[#6c5260]">
+              This device&apos;s data was cleared. Your household&apos;s recipes and history are unchanged. This
+              browser is still signed in, so close it if the device is shared.
+            </p>
+            <Button
+              type="button"
+              onClick={() => void client.load()}
+              className="mt-5 h-12 rounded-2xl bg-[#8d4050] px-6 text-base font-bold text-white hover:bg-[#753344]"
+            >
+              Open Recipe Picker again
+            </Button>
+          </>
         ) : (
           <>
             <p role="alert" className="mt-3 text-pretty text-[#6c5260]">

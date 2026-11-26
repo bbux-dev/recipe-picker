@@ -506,6 +506,58 @@ describe("offline", () => {
   });
 });
 
+describe("clearing this device", () => {
+  it("removes the offline copy and unsaved edits, shows nothing, and leaves the household alone", async () => {
+    const storage = createMemoryStorage(household());
+    const local = memoryLocalStorage();
+    const { client, connection } = await device(storage, { local });
+    connection.failNext("offline", "offline");
+    await client.update(cook("p1"));
+    expect(local.items.size).toBe(2);
+
+    client.forgetDevice();
+
+    expect(local.items.size).toBe(0);
+    expect(client.getState()).toMatchObject({ phase: "cleared", store: null, save: "saved", syncedAt: null });
+    expect(storage.current()).toEqual(household());
+    expect(await client.update(cook("p2"))).toMatchObject({ ok: false, reason: "not-ready" });
+    expect(await client.refresh()).toBe(false);
+    expect(await client.retry()).toBe(true);
+    expect(connection.puts()).toBe(1);
+    expect(local.items.size).toBe(0);
+  });
+
+  it("does not bring the data back when a save in flight finishes afterwards", async () => {
+    const storage = createMemoryStorage(household());
+    const local = memoryLocalStorage();
+    const { client, connection } = await device(storage, { local });
+    const release = connection.hold();
+    const saving = client.update(cook("p1"));
+
+    client.forgetDevice();
+    release();
+
+    expect(await saving).toMatchObject({ ok: false, reason: "not-ready" });
+    await vi.waitFor(() => expect(ids(storage.current())).toEqual(["p1"]));
+    expect(client.getState()).toMatchObject({ phase: "cleared", store: null });
+    expect(local.items.size).toBe(0);
+  });
+
+  it("loads the household again on request", async () => {
+    const storage = createMemoryStorage(household({ preparations: [cooked("p1")] }));
+    const local = memoryLocalStorage();
+    const { client } = await device(storage, { local });
+    client.forgetDevice();
+
+    await client.load();
+
+    expect(client.getState()).toMatchObject({ phase: "ready", save: "saved" });
+    expect(ids(client.getState().store)).toEqual(["p1"]);
+    expect(await client.update(cook("p2"))).toEqual({ ok: true });
+    expect(local.items.size).toBe(1);
+  });
+});
+
 describe("subscriptions and uploads", () => {
   it("notifies subscribers until they unsubscribe", async () => {
     const { client } = await device(createMemoryStorage(household()));
