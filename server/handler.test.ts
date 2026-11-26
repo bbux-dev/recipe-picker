@@ -410,4 +410,35 @@ describe("routing", () => {
     expect(await (await handle(request("/history"))).text()).toBe("<html>");
     expect((await createHandler(options)(request("/history"))).status).toBe(404);
   });
+
+  it("serves only the named public files without a login, and only for reading", async () => {
+    const { options } = setup();
+    const fallback = vi.fn(async (asked: Request) => new Response(`file ${new URL(asked.url).pathname}`));
+    // A careless rule that claims everything is public must still not expose household data.
+    const handle = createHandler({ ...options, fallback, isPublic: (pathname) => pathname !== "/" });
+    const anonymous = (path: string, method = "GET") => handle(new Request(`${ORIGIN}${path}`, { method }));
+
+    expect(await (await anonymous("/manifest.webmanifest")).text()).toBe("file /manifest.webmanifest");
+    expect((await anonymous("/sw.js", "HEAD")).status).toBe(200);
+
+    for (const [path, method] of [
+      ["/", "GET"],
+      ["/sw.js", "POST"],
+      ["/api/store", "GET"],
+      ["/api/unknown", "GET"],
+      ["/media/00000000000000000000000000000001.webp", "GET"],
+    ]) {
+      const response = await anonymous(path, method);
+      expect([path, method, response.status]).toEqual([path, method, 401]);
+      expect(response.headers.get("WWW-Authenticate")).toContain("Basic");
+    }
+    expect(fallback).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats nothing as public unless told to", async () => {
+    const { options } = setup();
+    const handle = createHandler({ ...options, fallback: async () => new Response("<html>") });
+
+    expect((await handle(new Request(`${ORIGIN}/manifest.webmanifest`))).status).toBe(401);
+  });
 });

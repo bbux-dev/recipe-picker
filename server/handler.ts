@@ -26,8 +26,14 @@ export type HandlerOptions = {
   now?: () => Date;
   /** Returns the unpredictable base name for a new upload. */
   mediaId?: () => string;
-  /** Serves authenticated requests outside `/api/` and `/media/`, such as the app shell. */
+  /** Serves requests outside `/api/` and `/media/`, such as the app shell. */
   fallback?: (request: Request) => Promise<Response>;
+  /**
+   * Paths the fallback may serve to anyone, without a login: static files that hold no
+   * household data and that browsers request without credentials (the web app manifest,
+   * icons, the service worker). Only reads qualify, and never `/api/` or `/media/`.
+   */
+  isPublic?: (pathname: string) => boolean;
 };
 
 class HttpError extends Error {
@@ -106,6 +112,7 @@ export function createHandler({
   now = () => new Date(),
   mediaId = randomMediaId,
   fallback,
+  isPublic,
 }: HandlerOptions) {
   async function isAuthorized(request: Request) {
     const [scheme, encoded] = (request.headers.get("authorization") ?? "").split(" ");
@@ -238,6 +245,9 @@ export function createHandler({
   async function route(request: Request) {
     const { pathname } = new URL(request.url);
     const isRead = request.method === "GET" || request.method === "HEAD";
+    const isHousehold = pathname.startsWith("/api/") || pathname.startsWith("/media/");
+
+    if (fallback && isRead && !isHousehold && isPublic?.(pathname)) return fallback(request);
 
     if (!(await isAuthorized(request))) {
       return json(401, { code: "unauthorized", error: "Sign in to Recipe Picker." } satisfies ApiErrorBody, {

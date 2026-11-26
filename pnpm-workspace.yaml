@@ -1,0 +1,4 @@
+# Neither package needs its install script here: both ship prebuilt binaries as optional dependencies.
+allowBuilds:
+  esbuild: false
+  workerd: false

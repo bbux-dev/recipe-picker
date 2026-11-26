@@ -14,10 +14,16 @@
     "test": "vitest run",
     "check:shared": "pnpm typecheck:shared && pnpm test",
     "seed": "node --experimental-strip-types tools/build-seed.ts",
-    "api": "node --experimental-strip-types server/local.ts"
+    "api": "node --experimental-strip-types server/local.ts",
+    "worker": "node --experimental-strip-types infra/cloudflare/local-worker.ts",
+    "hosted": "node --experimental-strip-types tools/hosted.ts",
+    "preflight:cloudflare": "node --experimental-strip-types infra/cloudflare/preflight.ts",
+    "deploy:cloudflare": "node --experimental-strip-types infra/cloudflare/deploy.ts"
   },
   "devDependencies": {
     "@types/node": "22.19.19",
+    "esbuild": "^0.28.2",
+    "miniflare": "4.20260730.0",
     "playwright-core": "^1.63.0",
     "sst": "4.12.2",
     "typescript": "5.9.3",

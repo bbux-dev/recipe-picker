@@ -13,5 +13,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["shared/**/*.ts", "server/**/*.ts", "tools/**/*.ts"]
+  "include": ["shared/**/*.ts", "server/**/*.ts", "tools/**/*.ts", "infra/cloudflare/**/*.ts"],
+  "exclude": ["infra/cloudflare/sst.config.ts", "infra/cloudflare/.sst", "infra/cloudflare/node_modules"]
 }
