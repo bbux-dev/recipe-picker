@@ -54,6 +54,7 @@ export function HistoryDialog({ open, onOpenChange, today, onOpenWeek, onCloseAu
 
   const grid = useMemo(() => historyGrid(store?.weeks ?? [], today, span), [span, store, today]);
   const recipeNames = useMemo(() => new Map(store?.recipes.map((recipe) => [recipe.id, recipe.name])), [store]);
+  const recipeImages = useMemo(() => new Map(store?.recipes.map((recipe) => [recipe.id, recipe.image])), [store]);
   const favorites = useMemo(() => mostCooked(grid, recipeNames), [grid, recipeNames]);
   const shown = (day: GridDay) =>
     day.dinner !== undefined && (show === "all" || (show === "home") === (day.dinner.kind === "recipe"));
@@ -193,8 +194,17 @@ export function HistoryDialog({ open, onOpenChange, today, onOpenWeek, onCloseAu
                             {!dinner ? (
                               <span aria-hidden="true">–</span>
                             ) : dinner.kind === "recipe" ? (
-                              <span className="font-serif font-semibold">
-                                {recipeNames.get(dinner.recipeId) ?? "A recipe that was removed"}
+                              // The photo sits above the name on a phone's narrow cells and beside it on wider ones.
+                              <span className="flex flex-col gap-1 font-serif font-semibold sm:flex-row sm:items-start sm:gap-2">
+                                {recipeImages.get(dinner.recipeId) && (
+                                  <img
+                                    src={recipeImages.get(dinner.recipeId)}
+                                    alt=""
+                                    loading="lazy"
+                                    className="h-9 w-full shrink-0 rounded-md bg-[#eaded5] object-cover sm:size-10 sm:rounded-lg"
+                                  />
+                                )}
+                                <span className="min-w-0">{recipeNames.get(dinner.recipeId) ?? "A recipe that was removed"}</span>
                               </span>
                             ) : (
                               <span className="flex items-start gap-1.5 font-semibold">
