@@ -148,7 +148,7 @@ function RecipeChoices({ current, recipes, lastCooked, today, onChoose, onSugges
               <span className="min-w-0 flex-1">
                 <span className="block text-pretty font-serif text-base font-semibold leading-tight text-[#321827]">{recipe.name}</span>
                 <span className="block text-xs text-[#765d68]">
-                  {recipe.cuisine} · {describeLastCooked(lastCooked.get(recipe.id), today)}
+                  {[recipe.cuisine, describeLastCooked(lastCooked.get(recipe.id), today)].filter(Boolean).join(" · ")}
                 </span>
               </span>
             </button>

@@ -61,7 +61,7 @@ describe("lastCookedByRecipe", () => {
 describe("describeLastCooked", () => {
   it("describes recent days in words and older ones by date", () => {
     const today = "2026-11-25";
-    expect(describeLastCooked(undefined, today)).toBe("Not cooked yet");
+    expect(describeLastCooked(undefined, today)).toBeUndefined();
     expect(describeLastCooked("2026-11-25", today)).toBe("Cooked today");
     expect(describeLastCooked("2026-11-24", today)).toBe("Cooked yesterday");
     expect(describeLastCooked("2026-11-12", today)).toBe("Cooked 13 days ago");

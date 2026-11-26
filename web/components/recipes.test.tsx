@@ -132,7 +132,7 @@ describe("adding a recipe", () => {
     const details = screen.getByRole("dialog", { name: "Pad thai" });
     expect(within(details).getByText("rice noodles")).toBeTruthy();
     expect(within(details).getByText("Soak the noodles.")).toBeTruthy();
-    expect(within(details).getByText("Not cooked yet")).toBeTruthy();
+    expect(within(details).queryByText(/cooked/i)).toBeNull();
     const link = within(details).getByRole("link", { name: "Open the recipe link" });
     expect(link.getAttribute("href")).toBe("https://example.com/pad-thai");
     expect(link.getAttribute("rel")).toContain("noopener");

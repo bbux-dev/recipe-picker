@@ -40,8 +40,9 @@ export function formatCalendarDate(date: string, today: string, style: "short" |
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
+/** Nothing for a recipe that has never been planned: there is nothing useful to say about it. */
 export function describeLastCooked(lastOn: string | undefined, today: string) {
-  if (lastOn === undefined) return "Not cooked yet";
+  if (lastOn === undefined) return undefined;
   const days = daysBetween(lastOn, today);
   if (days < 0) return `Planned for ${formatCalendarDate(lastOn, today, "short")}`;
   if (days === 0) return "Cooked today";

@@ -8,7 +8,7 @@ import { difficultyLabels } from "@/lib/recipes";
 type RecipeDetailsDialogProps = {
   recipe: Recipe;
   /** When this meal was last on the plan, such as "Cooked yesterday". */
-  lastCooked: string;
+  lastCooked?: string;
   onEdit: (recipe: Recipe) => void;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -30,10 +30,12 @@ export function RecipeDetailsDialog({ recipe, lastCooked, onEdit, onClose, onClo
         {recipe.image && <img src={recipe.image} alt="" className="aspect-[16/9] w-full rounded-2xl bg-[#eaded5] object-cover" />}
 
         <div className="space-y-1.5 text-sm text-[#765d68]">
-          <p className="flex items-center gap-1.5">
-            <CalendarCheck aria-hidden="true" className="size-4 shrink-0" />
-            {lastCooked}
-          </p>
+          {lastCooked && (
+            <p className="flex items-center gap-1.5">
+              <CalendarCheck aria-hidden="true" className="size-4 shrink-0" />
+              {lastCooked}
+            </p>
+          )}
           {recipe.dislikedBy.length > 0 && (
             <p className="flex items-center gap-1.5">
               <Users aria-hidden="true" className="size-4 shrink-0" />

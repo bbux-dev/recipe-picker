@@ -94,7 +94,7 @@ export function CatalogDialog({
             <CatalogRow
               key={recipe.id}
               recipe={recipe}
-              detail={`${difficultyLabels[recipe.difficulty]} · ${describeLastCooked(lastCooked.get(recipe.id), today)}`}
+              detail={[difficultyLabels[recipe.difficulty], describeLastCooked(lastCooked.get(recipe.id), today)].filter(Boolean).join(" · ")}
               onView={onView}
               onEdit={onEdit}
             />

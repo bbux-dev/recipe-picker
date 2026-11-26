@@ -70,7 +70,7 @@ describe("starting up", () => {
     expect(day("Monday").textContent).toContain("Nov 23");
     expect(day("Tuesday").textContent).toContain("Today");
     expect(within(day("Monday")).getByText("Cooked 5 days ago")).toBeTruthy();
-    expect(within(day("Wednesday")).getByText("Not cooked yet")).toBeTruthy();
+    expect(within(day("Wednesday")).queryByText(/cooked/i)).toBeNull();
     expect(screen.getByText(/Not saved yet/)).toBeTruthy();
   });
 
